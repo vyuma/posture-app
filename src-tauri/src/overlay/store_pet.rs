@@ -14,9 +14,9 @@ extern "C" {
 pub fn create_view(app: &AppHandle, _mtm: MainThreadMarker) -> Result<Retained<NSView>, String> {
     if let Some(view) = VIEW.with(|v| v.borrow().clone()) { return Ok(view); }
     let _ = APP.set(app.clone());
-    let resource = app.path().resource_dir().map_err(|e| e.to_string())?.join("native-pet/widget-states-v2.json");
+    let resource = app.path().resource_dir().map_err(|e| e.to_string())?.join("native-pet/widget/normal-nago.json");
     let path = if cfg!(debug_assertions) && !resource.is_file() {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public/animations/anago/normal-nago/widget-states-v2.json")
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public/animations/widget/normal-nago.json")
     } else { resource };
     let path = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
     let view = unsafe { Retained::from_raw(piiin_pet_create(path.as_ptr(), callback)) }.ok_or("native pet initialization failed")?;

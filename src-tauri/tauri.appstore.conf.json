@@ -28,7 +28,7 @@
       "bundleVersion": "7"
     },
     "resources": {
-      "../public/animations/anago/normal-nago/widget-states-v2.json": "native-pet/widget-states-v2.json",
+      "../public/animations/widget": "native-pet/widget",
       "native-pet/Resources/Lottie_Lottie.bundle": "Lottie_Lottie.bundle",
       "native-pet/THIRD-PARTY-NOTICES.txt": "ThirdPartyNotices/Lottie.txt"
     },

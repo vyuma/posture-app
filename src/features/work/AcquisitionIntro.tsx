@@ -4,7 +4,7 @@ import { Brand } from './Brand';
 import { Portrait } from './CharacterCard';
 import './acquisition-intro.css';
 
-export function AcquisitionIntro({ characterId, onComplete }: { characterId: string; onComplete: () => void }) {
+export function AcquisitionIntro({ characterId, guideId, onComplete }: { characterId: string; guideId: string; onComplete: () => void }) {
   useAppLanguage();
   const [step, setStep] = useState(0);
   useEffect(() => {
@@ -22,7 +22,7 @@ export function AcquisitionIntro({ characterId, onComplete }: { characterId: str
     <button className="acquisition-skip" onClick={onComplete}>{t("▶︎ スキップする")}</button>
     <section key={step} className={`acquisition-scene scene-${step}`} aria-live="polite">
       <div className="acquisition-copy">{step === 0 && <p>{t("今日はすごく姿勢が良かったね。")}</p>}<h1>{step === 0 ? t("新しい仲間を連れてきたよ！") : t("はじめまして、よろしくナ！")}</h1></div>
-      <div className="acquisition-character"><Portrait id={step === 0 ? 'normal-nago' : characterId} /></div>
+      <div className="acquisition-character"><Portrait id={step === 0 ? guideId : characterId} /></div>
     </section>
   </main>;
 }

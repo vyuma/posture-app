@@ -8,6 +8,9 @@ struct PetSpeech: Decodable {
     let endsAt: Double
     let whileBad: Bool?
 }
+struct PetScene: Decodable {
+    let id: String, kind: String
+}
 struct PetState: Decodable {
     let sessionId: String
     let language: String?
@@ -18,6 +21,8 @@ struct PetState: Decodable {
     let cycle: Int, cycles: Int
     let feedbackVersion: Int?
     let speech: PetSpeech?
+    var characterId: String?
+    var scene: PetScene?
     var pose: String { paused ? "paused" : phase == "rest" ? "rest" : bad ? "bad" : "good" }
 }
 func clamp(_ x: Double) -> Double { min(1, max(0, x)) }
@@ -126,6 +131,10 @@ public final class PetWidget: NSView {
     public override var isFlipped: Bool { true }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let rig: PetRig
+    private let defaultRigURL: URL
+    private var loadedRigURL: URL
+    private var sceneSessionID: String?
+    private var lastSceneID: String?
     private let shadowView = FlippedView(), maskView = FlippedView(), shakeView = FlippedView()
     private let artwork = FlippedView(), speechView = SpeechView(), bar = BarView()
     private let timeButton = PetButton(), toggleButton = PetButton(), stopButton = PetButton()
@@ -140,6 +149,8 @@ public final class PetWidget: NSView {
     private var reduceObserver: NSObjectProtocol?
     private var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     public init(path: String, action: @escaping (String, String) -> Void) throws {
+        defaultRigURL = URL(fileURLWithPath: path)
+        loadedRigURL = defaultRigURL
         rig = try PetRig(path: path)
         self.action = action
         super.init(frame: .zero)
@@ -168,19 +179,45 @@ public final class PetWidget: NSView {
     }
     required init?(coder: NSCoder) { nil }
     deinit { timer?.invalidate(); if let observer = reduceObserver { NSWorkspace.shared.notificationCenter.removeObserver(observer) } }
+    private func selectCharacter(_ id: String?) throws {
+        var url = defaultRigURL
+        if let id, id != "normal-nago", !id.isEmpty, id.utf8.count < 64,
+           id.utf8.allSatisfy({ (97...122).contains($0) || $0 == 45 }) {
+            let candidate = defaultRigURL.deletingLastPathComponent().appendingPathComponent(id + ".json")
+            if FileManager.default.fileExists(atPath: candidate.path) { url = candidate }
+        }
+        guard url != loadedRigURL else { return }
+        do { try rig.loadCharacter(at: url.path) }
+        catch where url != defaultRigURL {
+            NSLog("PiiiN could not load widget artwork %@: %@", url.lastPathComponent, String(describing: error))
+            url = defaultRigURL
+            if loadedRigURL != defaultRigURL { try rig.loadCharacter(at: url.path) }
+        }
+        loadedRigURL = url
+    }
     public func update(json: Data?) throws {
         let next = try json.map { try JSONDecoder().decode(PetState.self, from: $0) }
         let now = Date().timeIntervalSince1970*1000
         let fresh = next?.sessionId != state?.sessionId
         let changed = next?.pose != state?.pose
+        let characterChanged = next?.characterId != state?.characterId
+        if let next, fresh || characterChanged { try selectCharacter(next.characterId) }
         if fresh || next == nil { mouseDownPoint = nil }
+        if let next, next.sessionId != sceneSessionID {
+            sceneSessionID = next.sessionId
+            lastSceneID = nil
+        }
         state = next
-        guard let next else { timer?.invalidate(); timer = nil; rig.animationView.pause(); isHidden = true; speechView.reset(); geometry = nil; return }
+        guard let next else { timer?.invalidate(); timer = nil; rig.setPose("good", reducedMotion: true); isHidden = true; speechView.reset(); geometry = nil; return }
         isHidden = false
         if fresh { speechView.reset(); geometry = nil }
-        if changed || fresh {
+        if changed || fresh || characterChanged {
             poseAt = now; compactAt = next.pose != "bad" ? now+1100 : nil; compacted = false
-            rig.setPose(next.pose, reducedMotion: fresh || reduced)
+            rig.setPose(next.pose, reducedMotion: fresh || characterChanged || reduced)
+        }
+        if let scene = next.scene, scene.id != lastSceneID,
+           next.pose != "good" || reduced || rig.playScene(scene.kind) {
+            lastSceneID = scene.id
         }
         speechView.update(next.speech, bad: next.pose == "bad", now: now, reduced: reduced)
         switch next.language {

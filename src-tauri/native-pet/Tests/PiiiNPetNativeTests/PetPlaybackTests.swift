@@ -20,6 +20,14 @@ final class PetPlaybackTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("public/animations/anago/normal-nago/widget-states-v2.json").path
     }
+    private var widgetAssets: URL {
+        URL(fileURLWithPath: assetPath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("widget")
+    }
+    private func findRig(_ view: NSView) -> PetRig? {
+        if let rig = view as? PetRig { return rig }
+        return view.subviews.lazy.compactMap(findRig).first
+    }
     private func host(_ view: NSView) -> NSWindow {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 870),
@@ -29,12 +37,13 @@ final class PetPlaybackTests: XCTestCase {
         CATransaction.flush()
         return window
     }
-    private func sample(_ rig: PetRig, seconds: Double, ranges: [Range<Double>],
+    private func sample(_ rig: PetRig, seconds: Double, ranges: [Range<Double>], untilSettled: Bool = false,
                         update: (() throws -> Void)? = nil) throws {
         let root = try XCTUnwrap(rig.animationView.lottieAnimationLayer.animationLayer)
         let until = Date().addingTimeInterval(seconds)
+        let timeout = until.addingTimeInterval(2)
         var unexpected = Set<String>()
-        while Date() < until {
+        while Date() < until || (untilSettled && rig.animationView.isAnimationPlaying && Date() < timeout) {
             try update?()
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
             for key in root.animationKeys() ?? [] {
@@ -68,7 +77,7 @@ final class PetPlaybackTests: XCTestCase {
             CATransaction.flush()
             rig.setPose(to, reducedMotion: false)
             XCTAssertTrue(rig.animationView.isAnimationPlaying, "\(from) → \(to) must actually play")
-            try sample(rig, seconds: (end-start)/30/8 + 0.32, ranges: [start..<end])
+            try sample(rig, seconds: (end-start)/30/8 + 0.32, ranges: [start..<end], untilSettled: true)
             assertSettled(rig, to)
         }
     }
@@ -81,14 +90,14 @@ final class PetPlaybackTests: XCTestCase {
         rig.setPose("bad", reducedMotion: false)
         rig.setPose("paused", reducedMotion: false)
         rig.setPose("rest", reducedMotion: false)
-        try sample(rig, seconds: 0.7, ranges: [409..<439, 559..<589])
+        try sample(rig, seconds: 0.7, ranges: [409..<439, 559..<589], untilSettled: true)
         assertSettled(rig, "rest")
         rig.setPose("good", reducedMotion: false)
         rig.setPose("paused", reducedMotion: true)
         try sample(rig, seconds: 0.35, ranges: [])
         assertSettled(rig, "paused")
         rig.setPose("good", reducedMotion: false)
-        try sample(rig, seconds: 0.5, ranges: [439..<469])
+        try sample(rig, seconds: 0.5, ranges: [439..<469], untilSettled: true)
         assertSettled(rig, "good")
     }
     func testWidgetSnapshotsAndGrowthDoNotIntroduceOtherPoses() throws {
@@ -96,10 +105,6 @@ final class PetPlaybackTests: XCTestCase {
         let widget = try PetWidget(path: assetPath, action: { _,_ in })
         let window = host(widget)
         defer { withExtendedLifetime(window) {}; try? widget.update(json: nil) }
-        func findRig(_ view: NSView) -> PetRig? {
-            if let rig = view as? PetRig { return rig }
-            return view.subviews.lazy.compactMap(findRig).first
-        }
         let rig = try XCTUnwrap(findRig(widget))
         let now = Date().timeIntervalSince1970*1000
         func update(_ bad: Bool, phase: String = "focus") throws {
@@ -119,5 +124,85 @@ final class PetPlaybackTests: XCTestCase {
         try update(false, phase: "rest")
         try sample(rig, seconds: 1.35, ranges: [288..<318]) { try update(false, phase: "rest") }
         assertSettled(rig, "rest")
+    }
+    func testSelectedCharacterScenesPlayOnceAndYieldToWarnings() throws {
+        _ = NSApplication.shared
+        let widget = try PetWidget(path: widgetAssets.appendingPathComponent("normal-nago.json").path) { _, _ in }
+        let window = host(widget)
+        defer { withExtendedLifetime(window) {}; try? widget.update(json: nil) }
+        let rig = try XCTUnwrap(findRig(widget))
+        func update(_ id: String, session: String = "selected-pet", bad: Bool = false, scene: String? = nil) throws {
+            var snapshot: [String: Any] = [
+                "sessionId": session, "characterId": id, "remainingMs": 300_000, "durationMs": 600_000,
+                "phase": "focus", "paused": false, "bad": bad, "cycle": 1, "cycles": 1
+            ]
+            if let scene { snapshot["scene"] = ["id": "one-" + scene, "kind": scene] }
+            try widget.update(json: JSONSerialization.data(withJSONObject: snapshot))
+        }
+        let original = try XCTUnwrap(rig.animationView.animation)
+        try update("king-nago")
+        let king = try XCTUnwrap(rig.animationView.animation)
+        XCTAssertFalse(original === king)
+        try update("king-nago", scene: "doze")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertTrue(rig.animationView.isAnimationPlaying)
+            try sample(rig, seconds: 0.09, ranges: [589..<670])
+        }
+        try update("king-nago", bad: true, scene: "doze")
+        assertSettled(rig, "bad")
+        try update("king-nago", scene: "doze")
+        assertSettled(rig, "good")
+        rig.animationView.animationSpeed = 8
+        try update("king-nago", scene: "daily")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertTrue(rig.animationView.isAnimationPlaying)
+            try sample(rig, seconds: 0.75, ranges: [670..<751], untilSettled: true) { try update("king-nago", scene: "daily") }
+        }
+        assertSettled(rig, "good")
+        XCTAssertTrue(rig.animationView.animation === king)
+        try widget.update(json: nil)
+        try update("king-nago", scene: "daily")
+        assertSettled(rig, "good")
+        try update("king-nago", session: "new-session", scene: "daily")
+        XCTAssertEqual(rig.animationView.isAnimationPlaying, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try update("../king-nago")
+        XCTAssertFalse(rig.animationView.animation === king)
+    }
+    func testEveryCatalogRigRendersItsTransitionsAndScenesInAppKit() throws {
+        _ = NSApplication.shared
+        let urls = try FileManager.default.contentsOfDirectory(at: widgetAssets, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        XCTAssertEqual(urls.count, 20)
+        let rig = try PetRig(path: assetPath)
+        let window = host(rig)
+        defer { withExtendedLifetime(window) {} }
+        var portraits = Set<Data>()
+        for url in urls {
+            try rig.loadCharacter(at: url.path)
+            let model = try XCTUnwrap(rig.animationView.lottieAnimationLayer.animationLayer)
+            func pixels(at frame: Double) throws -> Data {
+                rig.animationView.currentFrame = frame
+                rig.animationView.forceDisplayUpdate()
+                let width = 86, height = 128
+                let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width*4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.scaleBy(x: CGFloat(width)/model.bounds.width, y: CGFloat(height)/model.bounds.height)
+                model.render(in: ctx)
+                return Data(bytes: try XCTUnwrap(ctx.data), count: width*height*4)
+            }
+            let neutral = try pixels(at: 0)
+            XCTAssertTrue(neutral.contains(where: { $0 != 0 }), url.lastPathComponent)
+            XCTAssertTrue(portraits.insert(neutral).inserted, url.lastPathComponent)
+            let poses = ["good", "bad", "rest", "paused"]
+            let transitionMarkers = poses.flatMap { from in poses.filter { $0 != from }.map { from + "_to_" + $0 } }
+            for name in ["doze", "daily"] + transitionMarkers {
+                let start = try XCTUnwrap(rig.animationView.frameTime(forMarker: name))
+                let duration = try XCTUnwrap(rig.animationView.durationFrameTime(forMarker: name))
+                let samples = try [0.0, 0.35, 0.6, 0.85].map { try pixels(at: start + duration * $0) }
+                let segment = "\(url.lastPathComponent) \(name)"
+                XCTAssertTrue(samples.allSatisfy { $0.contains(where: { $0 != 0 }) }, segment)
+                XCTAssertGreaterThan(Set(samples).count, 1, segment)
+            }
+        }
     }
 }

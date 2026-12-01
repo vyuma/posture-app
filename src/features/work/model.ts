@@ -37,7 +37,7 @@ export type Session = {
   ratioBasis?: 'focus-v1';
   focusMs: number; validMs: number; goodMs: number; elapsedMs: number; generation: number;
   calibrations: Calibration[]; samples: Sample[]; events: SessionEvent[]; segment: number;
-  acquiredCharacterId: string | null; rewardQualified: boolean; legacy?: boolean; legacyGoodRatio?: number;
+  companionId?: string; acquiredCharacterId: string | null; rewardQualified: boolean; legacy?: boolean; legacyGoodRatio?: number;
   lastTickMs: number | null; wasPaused: boolean; lastSampleFocusMs: number; tracking: boolean | null;
 };
 export type Card = { characterId: string; measurementId: string; acquiredAt: string; generation: number };

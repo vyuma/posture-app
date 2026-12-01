@@ -94,10 +94,14 @@ export class TimelapseRecorder {
     const previous = this.clip.events[this.clip.events.length - 1];
     const value = petEvent(this.seconds, this.latest, previous, this.visible, matchMedia('(prefers-reduced-motion: reduce)').matches);
     if (!previous) { value.at = 0; value.transitionAt = 0; }
-    if (this.excludedPose) { value.from = this.excludedHidden ? value.pose : this.excludedPose; value.transitionAt = value.at; this.excludedPose = undefined; }
+    if (this.excludedPose) {
+      value.from = this.excludedHidden ? value.pose : this.excludedPose; value.transitionAt = value.at;
+      if (value.scene && previous?.scene?.id === value.scene.id) value.scene = { ...value.scene, startedAt: null };
+      this.excludedPose = undefined;
+    }
     const expected = previous ? previous.remainingMs - (value.at - previous.at) * 1000 : 0;
     // A small log, independent of the camera frame rate; periodic anchors prevent clock drift.
-    if (force || !previous || previous.pose !== value.pose || previous.speech?.id !== value.speech?.id || previous.feedbackVersion !== value.feedbackVersion || previous.cycle !== value.cycle || previous.visible !== value.visible || previous.reduced !== value.reduced || Math.abs(expected - value.remainingMs) > 1000 || value.at - previous.at >= 5) this.clip.events.push(value);
+    if (force || !previous || previous.characterId !== value.characterId || previous.scene !== value.scene || previous.pose !== value.pose || previous.speech?.id !== value.speech?.id || previous.feedbackVersion !== value.feedbackVersion || previous.cycle !== value.cycle || previous.visible !== value.visible || previous.reduced !== value.reduced || Math.abs(expected - value.remainingMs) > 1000 || value.at - previous.at >= 5) this.clip.events.push(value);
   }
   private chunk(blob: Blob) {
     if (!blob.size || this.storageFailed) return;

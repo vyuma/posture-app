@@ -1307,6 +1307,14 @@
     "ko": "자세를 되돌려 보자!",
     "en": "Let's reset your posture!"
   },
+  "休憩中の{0}": {
+    "ko": "쉬고 있는 {0}",
+    "en": "{0} resting"
+  },
+  "目を閉じた{0}": {
+    "ko": "눈을 감은 {0}",
+    "en": "{0} with eyes closed"
+  },
   "休憩中のシマアナゴ": {
     "ko": "쉬고 있는 시마아나고",
     "en": "Shima-anago resting"

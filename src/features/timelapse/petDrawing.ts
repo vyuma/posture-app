@@ -4,13 +4,14 @@ import { widgetArtworkPose, WIDGET_STILL, type WidgetPose } from '../work/widget
 import type { SpeechEvent } from '../posture/feedbackSpeech';
 import { bindCanvasMattes } from './canvasMattes';
 import { timelapsePetLayout } from './petLayout';
+import { recordedPetAsset } from './model';
 
 /** Shared by the layout editor, playback and video export. */
-export async function loadPetArt(version: string) {
-  if (!['expression-states-v1', 'widget-states-v2'].includes(version)) throw new Error('この動画のペット表現を読み込めません。カメラのみの保存は利用できます。');
+export async function loadPetArt(version: string, characterId?: string) {
+  const path = recordedPetAsset(version, characterId);
   const picture = async (name: string) => { const image = new Image(); image.src = `/figma/measure-${name}.svg`; await image.decode(); return image; };
   const [animationData, pause, play, stop] = await Promise.all([
-    fetch(`/animations/anago/normal-nago/${version}.json`).then(response => {
+    fetch(path).then(response => {
       if (!response.ok) throw new Error('ペットのアニメーションを読み込めませんでした');
       return response.json();
     }),

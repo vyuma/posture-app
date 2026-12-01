@@ -22,6 +22,7 @@ import { ResultScreen } from './ResultScreen';
 import { Dialog } from './Dialog';
 import { FinishDialog } from './FinishDialog';
 import { Widget, type WidgetAction, type WidgetState } from './Widget';
+import { companionId, widgetSceneAt } from './widgetScenes';
 import { catalog } from './CharacterCard';
 import { isDesktop, openWorkRepository, publishWidget, subscribeWidgetActions } from './platform';
 import type { WorkRepository } from './repository';
@@ -130,12 +131,21 @@ function WorkAppContent() {
   const speechMode = screen !== 'active' || !session || session.status === 'completed' ? 'off' : session.status !== 'running' ? 'paused' : session.phase;
   const { bad, speech } = usePostureSpeech(speechContext, speechMode, posture.snapshot, session?.id ?? 'idle');
   useEffect(() => { setBadSince(current => bad ? current ?? Date.now() : null); }, [bad]);
-  const widget: WidgetState | null = widgetEnabled && screen === 'active' && session && session.status !== 'completed' ? { sessionId: session.id, remainingMs: session.remainingMs, durationMs: (session.phase === 'focus' ? session.settings.focusMinutes : session.settings.restMinutes) * 60_000, phase: session.phase, paused: session.status !== 'running', bad: !!bad, badSince, cycle: session.cycle, cycles: session.settings.cycles, feedbackVersion: 1, speech } : null;
-  useEffect(() => { void publishWidget(widget).catch(report); }, [screen, session, bad, badSince, widgetEnabled, report, speech, language]);
+  const cue = session && widgetSceneAt(session.id, session.focusMs);
+  const canPlayCue = widgetEnabled && screen === 'active' && session?.status === 'running' && session.phase === 'focus' && !bad;
+  const skippedCue = useRef<string | undefined>(undefined);
+  // Closing the widget or interrupting a vignette consumes that turn across overlay remounts.
+  useEffect(() => { if (cue && !canPlayCue) skippedCue.current = cue.id; }, [cue?.id, canPlayCue]);
+  const pet = session ? {
+    characterId: companionId(session.companionId ?? collection?.selectedId),
+    scene: cue && canPlayCue && skippedCue.current !== cue.id ? cue : undefined,
+  } : undefined;
+  const widget: WidgetState | null = widgetEnabled && screen === 'active' && session && session.status !== 'completed' ? { ...pet, sessionId: session.id, remainingMs: session.remainingMs, durationMs: (session.phase === 'focus' ? session.settings.focusMinutes : session.settings.restMinutes) * 60_000, phase: session.phase, paused: session.status !== 'running', bad: !!bad, badSince, cycle: session.cycle, cycles: session.settings.cycles, feedbackVersion: 1, speech } : null;
+  useEffect(() => { void publishWidget(widget).catch(report); }, [screen, session, bad, badSince, widgetEnabled, report, speech, language, collection?.selectedId]);
   useEffect(() => () => { void publishWidget(null); }, []);
   useEffect(() => {
     if (!session || !videoSettings.enabled) return;
-    const value: WidgetState = { sessionId: session.id, remainingMs: session.remainingMs, durationMs: (session.phase === 'focus' ? session.settings.focusMinutes : session.settings.restMinutes) * 60_000, phase: session.phase, paused: session.status !== 'running' || screen !== 'active', bad: !!bad, badSince, cycle: session.cycle, cycles: session.settings.cycles, feedbackVersion: 1, speech };
+    const value: WidgetState = { ...pet, sessionId: session.id, remainingMs: session.remainingMs, durationMs: (session.phase === 'focus' ? session.settings.focusMinutes : session.settings.restMinutes) * 60_000, phase: session.phase, paused: session.status !== 'running' || screen !== 'active', bad: !!bad, badSince, cycle: session.cycle, cycles: session.settings.cycles, feedbackVersion: 1, speech };
     const active = recordingAllowed(session, screen === 'active');
     if (active && recordingSession.current !== session.id) {
       recordingSession.current = session.id;
@@ -190,7 +200,12 @@ function WorkAppContent() {
       const baseline = pendingBaseline.current;
       if (!baseline || live.current?.status === 'completed' || live.current?.status === 'interrupted') return;
       if (live.current?.status === 'recalibrating') endCalibration(live.current, baseline);
-      else { live.current = createSession(crypto.randomUUID(), settings.current, collection.generation, baseline);live.current.provenance=provenance(accountRef.current);live.current.analysis=makeTicket(accountRef.current,'automatic'); }
+      else {
+        live.current = createSession(crypto.randomUUID(), settings.current, collection.generation, baseline);
+        live.current.companionId = companionId(collection.selectedId);
+        live.current.provenance = provenance(accountRef.current);
+        live.current.analysis = makeTicket(accountRef.current, 'automatic');
+      }
       refresh(); checkpoint(); setScreen('active');
     }, 1000);
     return () => clearTimeout(timer);

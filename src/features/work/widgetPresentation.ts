@@ -1,12 +1,8 @@
+import motion from '../../../shared/widget-motion.json';
 import type { WidgetState } from './Widget';
 export type WidgetPose = 'good' | 'bad' | 'rest' | 'paused';
-export const WIDGET_STILL: Record<WidgetPose, number> = { good: 0, bad: 1, rest: 2, paused: 408 };
-export const WIDGET_TRANSITIONS: Record<string, [number, number]> = {
-  'good:bad': [183, 212], 'bad:good': [213, 287],
-  'good:rest': [288, 317], 'rest:good': [318, 347], 'bad:rest': [348, 377], 'rest:bad': [378, 407],
-  'good:paused': [409, 438], 'paused:good': [439, 468], 'bad:paused': [469, 498],
-  'paused:bad': [499, 528], 'rest:paused': [529, 558], 'paused:rest': [559, 588],
-};
+export const WIDGET_STILL: Record<WidgetPose, number> = motion.still;
+export const WIDGET_TRANSITIONS: Record<string, number[]> = motion.transitions;
 // Bad posture keeps the neutral artwork; growth and shaking carry the warning.
 export function widgetArtworkPose(pose: WidgetPose): WidgetPose { return pose === 'bad' ? 'good' : pose; }
 export function widgetPose(state: Pick<WidgetState, 'paused' | 'phase' | 'bad'>): WidgetPose {

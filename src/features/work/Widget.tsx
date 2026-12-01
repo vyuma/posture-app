@@ -1,5 +1,6 @@
 import { t, useAppLanguage } from "../i18n";
 import { useEffect, useState, type CSSProperties } from 'react';
+import type { WidgetScene } from './widgetScenes';
 import { WidgetPetRig } from './WidgetPetRig';
 import { timeLabel } from './model';
 import { WidgetTimerText } from './WidgetTimerText';
@@ -10,7 +11,7 @@ import type { SpeechEvent } from '../posture/feedbackSpeech';
 import { useWidgetDrag } from './useWidgetDrag';
 import { widgetBounds } from './widgetPosition';
 import { speechGeometry } from './widgetPresentation';
-export type WidgetState = { sessionId: string; remainingMs: number; durationMs: number; phase: 'focus' | 'rest'; paused: boolean; bad: boolean; badSince: number | null; cycle: number; cycles: number; feedbackVersion?: 1; speech?: SpeechEvent | null };
+export type WidgetState = { characterId?: string; scene?: WidgetScene; sessionId: string; remainingMs: number; durationMs: number; phase: 'focus' | 'rest'; paused: boolean; bad: boolean; badSince: number | null; cycle: number; cycles: number; feedbackVersion?: 1; speech?: SpeechEvent | null };
 export type WidgetAction = 'pause' | 'resume' | 'finish' | 'open';
 export function Widget({ state, onAction, native = false, onDrag }: { state: WidgetState; onAction: (action: WidgetAction) => void; native?: boolean; onDrag?: () => void }) {
   useAppLanguage();
@@ -37,7 +38,7 @@ export function Widget({ state, onAction, native = false, onDrag }: { state: Wid
     <div className="work-widget-character" tabIndex={0} role="button"
       aria-label={native ? t("メイン画面を開く") : `${t("メイン画面を開く")}。${t("ウィジェットを移動。ドラッグまたは矢印キー、Shiftで大きく移動")}`}
       {...drag.handlers} onClick={event => { if (event.detail === 0) onAction('open'); }}>
-      <div className="work-widget-character-shadow"><div className="work-widget-mask"><div className="work-widget-shake"><WidgetPetRig pose={pose} /></div></div></div>
+      <div className="work-widget-character-shadow"><div className="work-widget-mask"><div className="work-widget-shake"><WidgetPetRig pose={pose} characterId={state.characterId} scene={state.scene} /></div></div></div>
       {state.feedbackVersion === 1 ? <WidgetSpeech onDisplayText={setDisplayedText} geometry={geometry} bad={pose === 'bad'} event={state.speech ?? null} reduced={motion.reduced} /> : <div className="work-widget-speech"><span key={message}>{message}</span></div>}
     </div>
     <div className="work-widget-bar" onClick={event => { if (!(event.target as Element).closest('button')) onAction('open'); }}>

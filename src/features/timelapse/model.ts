@@ -2,6 +2,7 @@ import { scopedKey } from '../accounts/localScope';
 import { widgetArtworkPose, widgetPose, WIDGET_STILL, WIDGET_TRANSITIONS, type WidgetPose } from '../work/widgetPresentation';
 import type { WidgetState } from '../work/Widget';
 import type { SpeechEvent } from '../posture/feedbackSpeech';
+import { companionAsset, companionId, WIDGET_SCENES, type WidgetScene } from '../work/widgetScenes';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 export type TimelapseSettings = { enabled: boolean; quality: 720 | 1080; includePet: boolean; includeScene: boolean; camera: Rect; pet: Rect };
@@ -9,7 +10,7 @@ export const DEFAULT_TIMELAPSE: TimelapseSettings = { enabled: false, quality: 7
   camera: { x: 0, y: 0, width: 1, height: 1 }, pet: { x: .72, y: .25, width: .24, height: .6 } };
 export const ASSET_VERSION = 'widget-states-v2';
 export type Pose = WidgetPose;
-export type PetEvent = { widgetVersion?: 2 | 3 | 4; feedbackVersion?: 1; speech?: SpeechEvent | null; at: number; pose: Pose; from: Pose; transitionAt: number; badAt: number | null; remainingMs: number; cycle: number; cycles: number; durationMs: number; visible: boolean; reduced: boolean };
+export type PetEvent = { widgetVersion?: 2 | 3 | 4; characterId?: string; scene?: WidgetScene & { startedAt: number | null }; feedbackVersion?: 1; speech?: SpeechEvent | null; at: number; pose: Pose; from: Pose; transitionAt: number; badAt: number | null; remainingMs: number; cycle: number; cycles: number; durationMs: number; visible: boolean; reduced: boolean };
 export type Clip = { id: string; epoch: number; sessionId: string; generation: number; state: 'recording' | 'ready' | 'partial' | 'failed'; mime: string; file: string; width: number; height: number; duration: number; bytes: number; createdAt: string; assetVersion: string; events: PetEvent[]; error?: string };
 export function clampRect(rect: Rect): Rect {
   const width = Math.max(.12, Math.min(1, Number.isFinite(rect.width) ? rect.width : .3));
@@ -23,13 +24,25 @@ export function loadTimelapseSettings(): TimelapseSettings {
   } catch { return structuredClone(DEFAULT_TIMELAPSE); }
 }
 export function saveTimelapseSettings(value: TimelapseSettings) { localStorage.setItem(scopedKey('piiin.timelapse.settings.v1'), JSON.stringify(value)); }
+export function recordedPetAsset(version: string, characterId?: string) {
+  if (version === ASSET_VERSION && characterId) return companionAsset(characterId);
+  if (version === ASSET_VERSION || version === 'expression-states-v1') return `/animations/anago/normal-nago/${version}.json`;
+  throw new Error('この動画のペット表現を読み込めません。カメラのみの保存は利用できます。');
+}
 export function petEvent(at: number, widget: WidgetState, previous?: PetEvent, visible = true, reduced = false, now = Date.now()): PetEvent {
   const pose = widgetPose(widget);
   const changed = previous?.pose !== pose;
+  const characterId = previous?.characterId ?? (widget.characterId ? companionId(widget.characterId) : undefined);
+  const canPlay = pose === 'good' && visible && !reduced;
+  let scene = previous?.scene;
+  if (widget.scene && widget.scene.id !== scene?.id)
+    scene = { ...widget.scene, startedAt: canPlay ? at : null };
+  else if (!canPlay && scene?.startedAt != null)
+    scene = { ...scene, startedAt: null };
   // Convert the shared wall clock into the recording's stitched focus timeline once per utterance.
   const speech = widget.speech ? previous?.speech?.id === widget.speech.id ? previous.speech : { ...widget.speech,
     startedAt: at * 1000 - (now - widget.speech.startedAt), endsAt: at * 1000 - (now - widget.speech.endsAt) } : null;
-  return { widgetVersion: 4, ...(widget.feedbackVersion === 1 ? { feedbackVersion: 1 as const, speech } : {}), at, pose, from: changed ? previous?.pose ?? pose : previous.from, transitionAt: changed ? at : previous.transitionAt,
+  return { widgetVersion: 4, characterId, scene, ...(widget.feedbackVersion === 1 ? { feedbackVersion: 1 as const, speech } : {}), at, pose, from: changed ? previous?.pose ?? pose : previous.from, transitionAt: changed ? at : previous.transitionAt,
     badAt: pose === 'bad' ? (previous?.pose === 'bad' ? previous.badAt : at - Math.max(0, Date.now() - (widget.badSince ?? Date.now())) / 1000) : null,
     remainingMs: widget.remainingMs, cycle: widget.cycle, cycles: widget.cycles, durationMs: widget.durationMs, visible, reduced };
 }
@@ -73,7 +86,12 @@ export function replayPet(events: PetEvent[], seconds: number, fps = 30) {
   const pose = (event.widgetVersion ?? 0) >= 3 ? widgetArtworkPose(event.pose) : event.pose;
   const from = (event.widgetVersion ?? 0) >= 3 ? widgetArtworkPose(event.from) : event.from;
   const segment = (event.widgetVersion != null ? WIDGET_TRANSITIONS : transitions)[`${from}:${pose}`];
-  const frame = !event.reduced && segment ? Math.min(segment[1] - .001, segment[0] + elapsed * fps) : (event.widgetVersion != null ? WIDGET_STILL : { good: 0, bad: 1, paused: 2, rest: 2 })[pose];
+  let frame = !event.reduced && segment ? Math.min(segment[1] - .001, segment[0] + elapsed * fps) : (event.widgetVersion != null ? WIDGET_STILL : { good: 0, bad: 1, paused: 2, rest: 2 })[pose];
+  if (event.characterId && event.scene?.startedAt != null && event.visible && !event.reduced && event.pose === 'good') {
+    const scene = WIDGET_SCENES[event.scene.kind];
+    const offset = (seconds - event.scene.startedAt) * fps;
+    if (scene && offset >= 0 && offset < scene[1] - scene[0] + 1) frame = Math.min(scene[0] + offset, scene[1]);
+  }
   const badElapsed = Math.max(0, seconds - (event.badAt ?? seconds));
   const wave = (badElapsed % .56) / .28;
   const eased = easeInOut(Math.min(wave, 2 - wave));

@@ -17,7 +17,7 @@ export async function createComposition(clip: Clip, settings: TimelapseSettings,
   let left: HTMLImageElement | undefined, right: HTMLImageElement | undefined;
   try {
     if (settings.includePet) {
-      art = await loadPetArt(clip.assetVersion);
+      art = await loadPetArt(clip.assetVersion, clip.events.find(event => event.characterId)?.characterId);
     }
     if (scene) [left, right] = await Promise.all([picture('/figma/timelapse-shima.png'), picture(acquiredId ? character(acquiredId).portraitSrc : '/figma/result-unacquired.png')]);
   } catch (error) { art?.dispose(); throw error; }

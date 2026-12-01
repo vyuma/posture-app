@@ -1,5 +1,6 @@
 import { t, useAppLanguage } from "../i18n";
 import { useCallback, useState } from 'react';
+import { companionId } from './widgetScenes';
 import { AcquisitionIntro } from './AcquisitionIntro';
 import { Brand } from './Home';
 import { ResultCard } from './ResultCard';
@@ -14,7 +15,7 @@ export function ResultScreen({ session, onHome, onTimelapse, timelapseStore }: {
   const acquired = Boolean(session.acquiredCharacterId);
   const [introDone, setIntroDone] = useState(false);
   const completeIntro = useCallback(() => setIntroDone(true), []);
-  if (!introDone && session.acquiredCharacterId && session.acquiredCharacterId !== 'normal-nago') return <AcquisitionIntro characterId={session.acquiredCharacterId} onComplete={completeIntro} />;
+  if (!introDone && session.acquiredCharacterId && session.acquiredCharacterId !== 'normal-nago') return <AcquisitionIntro guideId={companionId(session.companionId)} characterId={session.acquiredCharacterId} onComplete={completeIntro} />;
   return <main className="work-screen work-result-screen" data-outcome={acquired ? 'acquired' : 'no-reward'}>
     <Brand />
     <header className="work-result-heading"><p>{acquired ? t("ジャジャーン！") : t("残念！")}</p><h1>{acquired ? t("ピンアナゴをゲット！") : t("ゲットならず…")}</h1></header>
