@@ -137,10 +137,11 @@ export function rareWidgetRig(id, track) {
     art('Cape hem', [body[7]], swivel([115, 97],
       { daily: [[.22, 0], [.45, -2.9], [.61, -2.4], [.76, 3.5], [.9, -.8], [.98, 0]] }));
     art('Brooch', [body[8]]);
-    art('Gold crown', body.slice(9), swivel([50.8, 21],
-      { doze: [[.30, 0], [.49, -15], [.55, -20], [.59, -20], [.68, 4], [.78, -3], [.85, 0]] },
-      { doze: [[.30, 0, 0], [.49, -6, 17], [.55, -8, 23], [.59, -8, 23],
-        [.68, 2, -.5], [.77, 0, 2], [.84, 0, 0]] }));
+    // The back rim stays seated as the front dips toward the brow; the head lifts before the crown follows.
+    art('Gold crown', body.slice(9), swivel([60.5, 20],
+      { doze: [[.30, 0], [.57, -23], [.66, -23], [.79, 2], [.91, 0]] },
+      { doze: [[.35, 0, 0], [.59, -5.5, 7.5], [.67, -5.5, 7.5],
+        [.81, .35, .2], [.91, 0, 0]] }));
     bodyRotation = { daily: [[.25, 0], [.44, -4.8], [.56, -4.8], [.73, .6], [.84, 0]] };
   } else if (id === 'miira-nago') {
     const body = kids(source[4]), bands = kids(source[5]);
