@@ -1,4 +1,5 @@
 import { acting, drowsyEyes } from './anago-widget-art/acting.mjs';
+import { bendRestPath, restHeadOffset } from './anago-widget-art/rest.mjs';
 import { color, contours, filled, readPortrait, still } from './anago-widget-art/trace.mjs';
 
 // Flat inks sampled from the supplied PNG artwork, in back-to-front paint order.
@@ -62,6 +63,11 @@ const pivots = {
   'braid-left': [156, 88], 'braid-right': [339, 86], 'leaf-left': [220, 53], 'leaf-right': [221, 53],
   crown: [227, 95], forelock: [202, 98], 'last-star': [384, 375], fin: [471, 642],
 };
+
+const headParts = new Set([
+  'horn', 'ear-left', 'ear-right', 'curls', 'curl-tip', 'headphones', 'hat', 'calyx',
+  'braid-left', 'hair', 'braid-right', 'stem', 'leaf-left', 'leaf-right', 'crown', 'forelock',
+]);
 
 function namedPart(id, hex, path) {
   if (id === 'shin-anago' && hex === 'e8cdcd') return 'horn';
@@ -131,33 +137,29 @@ function portraitParts(id, source, palette) {
   return parts;
 }
 
-// Keep both ends of the water characters attached while the mid-stem changes curvature.
-function bendPaths(shapes, track) {
-  const wave = track(0);
-  if (!wave.a) return;
-  for (const shape of shapes.filter(s => s.ty === 'sh')) {
-    const vertices = shape.ks.k.v;
-    if (!vertices.some(p => p[1] > 230 && p[1] < 870) && !vertices.some((p, i) => Math.abs(p[1] - vertices[(i + 1) % vertices.length][1]) > 180)) continue;
-    const points = [];
-    for (const [i, a] of vertices.entries()) {
-      const b = vertices[(i + 1) % vertices.length];
-      const count = Math.max(1, Math.ceil(Math.abs(a[1] - b[1]) / 80));
-      for (let j = 0; j < count; j++) points.push(a.map((v, k) => v + (b[k] - v) * j / count));
-    }
-    const zero = points.map(() => [0, 0]);
-    const warped = value => [{
-      c: true, i: zero, o: zero, v: points.map(([x, y]) => {
-        const t = Math.max(0, Math.min(1, (y - 200) / 670));
-        return [Math.round((x + value * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t)) * 10) / 10, Math.round(y * 10) / 10];
-      }),
-    }];
-    // Drop redundant keys for unrelated state markers on these larger vector properties.
-    const keys = wave.k.filter((k, i, all) => i === 0 || i === all.length - 1 ||
-      k.s?.[0] !== all[i - 1]?.s?.[0] || k.s?.[0] !== all[i + 1]?.s?.[0]);
-    shape.ks = { a: 1, k: keys.map(k => ({
-      ...k, ...(k.s ? { s: warped(k.s[0]) } : {}), ...(k.e ? { e: warped(k.e[0]) } : {}),
-    })) };
+// The water characters already ripple in their daily and dozing scenes.
+function waterStem(path) {
+  const { v } = path;
+  if (!v.some(([, y], i) => (y > 230 && y < 870) || Math.abs(y - v[(i + 1) % v.length][1]) > 180)) return;
+  const points = [];
+  for (const [i, a] of v.entries()) {
+    const b = v[(i + 1) % v.length];
+    const count = Math.max(1, Math.ceil(Math.abs(a[1] - b[1]) / 80));
+    for (let j = 0; j < count; j++) points.push(a.map((n, k) => n + (b[k] - n) * j / count));
   }
+  const handles = points.map(() => [0, 0]);
+  return { ...path, v: points, i: handles, o: handles };
+}
+
+function ripplePath(path, strength) {
+  const wave = y => {
+    const t = Math.max(0, Math.min(1, (y - 200) / 670));
+    return strength * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t);
+  };
+  const round = n => Math.round(n * 10) / 10;
+  const vertex = ([x, y]) => [round(x + wave(y)), round(y)];
+  const handle = ([dx, dy], i) => [round(dx + wave(path.v[i][1] + dy) - wave(path.v[i][1])), dy];
+  return { ...path, v: path.v.map(vertex), i: path.i.map(handle), o: path.o.map(handle) };
 }
 
 function shapeGroup(items) {
@@ -179,23 +181,37 @@ export function portraitWidgetRig(id, track) {
     }
     return Object.keys(options).length ? track(convert(neutral), options) : still(convert(neutral));
   }
-  function layer(name, shapes, pivot = [0, 0], parent = 1) {
+  function layer(name, shapes, pivot = [0, 0], followsHead = false) {
     const [x, y] = pivot;
     const ls = {
       ind: layers.length + 1, nm: name, ty: shapes ? 4 : 3, sr: 1, ip: 0, op: 751, st: 0, ao: 0, ddd: 0,
-      ks: { a: still([x, y, 0]), p: motion([0, 0], name + '.p', ([dx, dy]) => [x + dx, y + dy, 0]),
+      ks: { a: still([x, y, 0]), p: motion([0, 0], name + '.p', ([dx, dy]) => [x + dx, y + dy, 0],
+          followsHead ? { rest: restHeadOffset } : {}),
         s: motion([100, 100], name + '.s', ([sx, sy]) => [sx, sy, 100]), r: motion(0, name + '.r'), o: motion(100, name + '.o') },
-      ...(parent ? { parent } : {}), ...(shapes ? { shapes } : {}),
+      ...(shapes ? { parent: 1, shapes } : {}),
     };
     layers.push(ls);
     return ls;
   }
-  layer('body', null, pivots.body, 0);
+  layer('body', null, pivots.body);
   const parts = portraitParts(id, source, colors);
   function paint({ name, paths, hex }) {
     const shapes = filled(paths, hex);
-    if (cues.daily.wave) bendPaths(shapes, () => motion(0, 'wave'));
-    return layer(name, shapes, pivots[name]);
+    const followsHead = headParts.has(name);
+    if (!followsHead) {
+      for (const shape of shapes.filter(item => item.ty === 'sh')) {
+        const wave = cues.daily.wave && waterStem(shape.ks.k);
+        const { upright, rest } = bendRestPath(wave || shape.ks.k);
+        const poses = { rest };
+        if (wave) {
+          for (const scene of ['daily', 'doze']) {
+            poses[scene] = cues[scene].wave.map(([time, strength]) => [time, ripplePath(upright, strength)]);
+          }
+        }
+        shape.ks = track(upright, poses);
+      }
+    }
+    return layer(name, shapes, pivots[name], followsHead);
   }
   for (const part of parts.filter(p => p.name === 'fin')) paint(part);
   paint({ name: 'silhouette', paths: commonBody().paths, hex: colors[0] });
@@ -210,14 +226,14 @@ export function portraitWidgetRig(id, track) {
     const eyelid = layer(eye + ' closed', [
       { ty: 'sh', ks: still({ c: false, v: [[cx - 17, cy - 3], [cx + 17, cy - 3]],
         i: [[0, 0], [-8, 12]], o: [[8, 12], [0, 0]] }) }, stroke,
-    ]);
+    ], [0, 0], true);
     eyelid.ks.o = openness(value => 100 - value);
     const ellipse = (p, diameter, hex) => shapeGroup([{ ty: 'el', p, s: still([diameter, diameter]), d: 1 },
       { ty: 'fl', c: still(color(hex)), o: still(100), r: 1 }]);
     const open = layer(eye + ' open', [
       ellipse(motion([0, 0], 'look', ([dx, dy]) => [cx + dx, cy + dy]), 25.5, '505050'),
       ellipse(still([cx, cy]), 44, 'ffffff'),
-    ], [cx, cy]);
+    ], [cx, cy], true);
     open.ks.s = openness(value => [100, value, 100]);
   }
   for (const part of parts.filter(p => p.name !== 'markings' && p.name !== 'fin')) paint(part);

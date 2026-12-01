@@ -11,7 +11,7 @@ const endFrame = scenes.daily[1] + 1;
 const entrances = {good: [3, 32], bad: [33, 62], rest: [63, 92]};
 const exits = {good: [93, 122], bad: [123, 152], rest: [153, 182]};
 const fixed = k => ({a: 0, k});
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const valueArray = value => Array.isArray(value) ? value : [value];
 
 function keys(points) {
@@ -57,9 +57,9 @@ function portraitComposition(rig, id) {
   const {layers, assets = []} = rig;
   let index = Math.max(...layers.map(l => l.ind)) + 1;
   const root = transformLayer(index++, 'Posture / planted stem', {
-    a: fixed([360, 940, 0]), p: track([650, 940, 0], {rest:[650, 926, 0]}),
-    r: track(0, {rest:-29, bad:2.5, doze:[[.22,-1.2],[.55,-6],[.63,-5.8],[.71,1.4],[.85,0]]}),
-    s: track([100,100,100], {rest:[100,66,100], doze:[[.55,[101,97,100]],[.71,[100,100.5,100]]]}),
+    a: fixed([360, 940, 0]), p: fixed([650, 940, 0]),
+    r: track(0, {bad:2.5, doze:[[.22,-1.2],[.55,-6],[.63,-5.8],[.71,1.4],[.85,0]]}),
+    s: track([100,100,100], {doze:[[.55,[101,97,100]],[.71,[100,100.5,100]]]}),
   });
   for (const l of layers) if (l.parent == null) l.parent = root.ind;
   const sleep = structuredClone(normalSource.layers.find(l => l.ip === still.rest && l.nm.endsWith(' / Sleep Zs')));

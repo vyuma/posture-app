@@ -168,6 +168,51 @@ final class PetPlaybackTests: XCTestCase {
         try update("../king-nago")
         XCTAssertFalse(rig.animationView.animation === king)
     }
+    private let rasterWidth = 86, rasterHeight = 128
+
+    private func pixels(_ rig: PetRig, at frame: Double) throws -> Data {
+        let model = try XCTUnwrap(rig.animationView.lottieAnimationLayer.animationLayer)
+        rig.animationView.currentFrame = frame
+        rig.animationView.forceDisplayUpdate()
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: rasterWidth, height: rasterHeight, bitsPerComponent: 8,
+            bytesPerRow: rasterWidth*4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.scaleBy(x: CGFloat(rasterWidth)/model.bounds.width, y: CGFloat(rasterHeight)/model.bounds.height)
+        model.render(in: ctx)
+        return Data(bytes: try XCTUnwrap(ctx.data), count: rasterWidth*rasterHeight*4)
+    }
+
+    func testYozoraRestsWithShimasCurvedNeckAndPlantedStem() throws {
+        _ = NSApplication.shared
+        let rig = try PetRig(path: assetPath)
+        let window = host(rig)
+        defer { withExtendedLifetime(window) {} }
+
+        let shima = try pixels(rig, at: 2)
+        try rig.loadCharacter(at: widgetAssets.appendingPathComponent("yozora-nago.json").path)
+        let yozora = try pixels(rig, at: 2)
+        func occupied(_ data: Data, row: Int) -> [Int] {
+            // All sample rows lie below the sleep glyphs. An alpha threshold
+            // excludes antialiasing while retaining both stripes and stars.
+            (0..<rasterWidth).filter { data[(row*rasterWidth + $0)*4 + 3] > 150 }
+        }
+        // The reference has a stem at y=107 and clear sky at y=20. Read its
+        // orientation once so the comparisons use top-down artboard rows.
+        let flipped = !occupied(shima, row: 20).isEmpty
+        func bounds(_ data: Data, y: Int) throws -> ClosedRange<Int> {
+            let xs = occupied(data, row: flipped ? rasterHeight - 1 - y : y)
+            let left = try XCTUnwrap(xs.first, "Missing body at y=\(y)")
+            return left...(try XCTUnwrap(xs.last))
+        }
+        for y in [52, 66, 82, 102] { // face, neck, shoulder, lower stem
+            let expected = try bounds(shima, y: y), actual = try bounds(yozora, y: y)
+            XCTAssertLessThanOrEqual(abs(actual.lowerBound - expected.lowerBound), 3, "Left silhouette at y=\(y)")
+            XCTAssertLessThanOrEqual(abs(actual.upperBound - expected.upperBound), 3, "Right silhouette at y=\(y)")
+        }
+        let upperStem = try bounds(yozora, y: 89), lowerStem = try bounds(yozora, y: 105)
+        XCTAssertLessThanOrEqual(abs(upperStem.lowerBound - lowerStem.lowerBound), 2, "Lower stem leans across the timer")
+        XCTAssertLessThanOrEqual(abs(upperStem.upperBound - lowerStem.upperBound), 2, "Lower stem leans across the timer")
+    }
+
     func testEveryCatalogRigRendersItsTransitionsAndScenesInAppKit() throws {
         _ = NSApplication.shared
         let urls = try FileManager.default.contentsOfDirectory(at: widgetAssets, includingPropertiesForKeys: nil)
@@ -179,18 +224,7 @@ final class PetPlaybackTests: XCTestCase {
         var portraits = Set<Data>()
         for url in urls {
             try rig.loadCharacter(at: url.path)
-            let model = try XCTUnwrap(rig.animationView.lottieAnimationLayer.animationLayer)
-            func pixels(at frame: Double) throws -> Data {
-                rig.animationView.currentFrame = frame
-                rig.animationView.forceDisplayUpdate()
-                let width = 86, height = 128
-                let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                    bytesPerRow: width*4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                ctx.scaleBy(x: CGFloat(width)/model.bounds.width, y: CGFloat(height)/model.bounds.height)
-                model.render(in: ctx)
-                return Data(bytes: try XCTUnwrap(ctx.data), count: width*height*4)
-            }
-            let neutral = try pixels(at: 0)
+            let neutral = try pixels(rig, at: 0)
             XCTAssertTrue(neutral.contains(where: { $0 != 0 }), url.lastPathComponent)
             XCTAssertTrue(portraits.insert(neutral).inserted, url.lastPathComponent)
             let poses = ["good", "bad", "rest", "paused"]
@@ -198,7 +232,7 @@ final class PetPlaybackTests: XCTestCase {
             for name in ["doze", "daily"] + transitionMarkers {
                 let start = try XCTUnwrap(rig.animationView.frameTime(forMarker: name))
                 let duration = try XCTUnwrap(rig.animationView.durationFrameTime(forMarker: name))
-                let samples = try [0.0, 0.35, 0.6, 0.85].map { try pixels(at: start + duration * $0) }
+                let samples = try [0.0, 0.35, 0.6, 0.85].map { try pixels(rig, at: start + duration * $0) }
                 let segment = "\(url.lastPathComponent) \(name)"
                 XCTAssertTrue(samples.allSatisfy { $0.contains(where: { $0 != 0 }) }, segment)
                 XCTAssertGreaterThan(Set(samples).count, 1, segment)
