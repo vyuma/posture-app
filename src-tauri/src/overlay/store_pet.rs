@@ -9,7 +9,7 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 thread_local! { static VIEW: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) }; }
 extern "C" {
     fn piiin_pet_create(path: *const c_char, callback: extern "C" fn(*const c_char, *const c_char)) -> *mut NSView;
-    fn piiin_pet_update(view: *mut c_void, json: *const c_char) -> bool;
+    fn piiin_pet_update(view: *mut c_void, json: *const c_char, generation: u64, exited: extern "C" fn(u64)) -> bool;
 }
 pub fn create_view(app: &AppHandle, _mtm: MainThreadMarker) -> Result<Retained<NSView>, String> {
     if let Some(view) = VIEW.with(|v| v.borrow().clone()) { return Ok(view); }
@@ -23,20 +23,28 @@ pub fn create_view(app: &AppHandle, _mtm: MainThreadMarker) -> Result<Retained<N
     VIEW.with(|v| *v.borrow_mut() = Some(view.clone()));
     Ok(view)
 }
-pub fn update(app: &AppHandle, value: Option<Value>) -> Result<(), String> {
+pub fn update(app: &AppHandle, value: Option<Value>, generation: u64) -> Result<(), String> {
     let json = value.map(|value| CString::new(value.to_string()).map_err(|e| e.to_string())).transpose()?;
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     let work = move || {
         let result = VIEW.with(|slot| {
             let view = slot.borrow();
             let view = view.as_ref().ok_or("native pet unavailable")?;
-            let valid = unsafe { piiin_pet_update(Retained::as_ptr(view).cast_mut().cast(), json.as_ref().map_or(std::ptr::null(), |s| s.as_ptr())) };
+            let valid = unsafe { piiin_pet_update(Retained::as_ptr(view).cast_mut().cast(),
+                json.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()), generation, exited) };
             if valid { Ok(()) } else { Err("native pet rejected state") }
         }).map_err(str::to_string);
         let _ = send.send(result);
     };
     if MainThreadMarker::new().is_some() { work(); } else { app.run_on_main_thread(work).map_err(|e| e.to_string())?; }
     receive.recv().map_err(|e| e.to_string())?
+}
+extern "C" fn exited(generation: u64) {
+    if let Some(app) = APP.get() {
+        if let Err(error) = crate::commands::work_widget_commands::finish_exit(app, generation) {
+            eprintln!("native pet exit failed: {error}");
+        }
+    }
 }
 extern "C" fn callback(action: *const c_char, session: *const c_char) {
     // Swift calls synchronously on AppKit's main thread; copy strings before returning.
@@ -49,7 +57,7 @@ extern "C" fn callback(action: *const c_char, session: *const c_char) {
 fn native_action(app: &AppHandle, action: &str, session: &str) -> Result<(), String> {
     let state = app.state::<WorkWidgetState>();
     let stored = state.0.lock().map_err(|e| e.to_string())?;
-    let value = stored.as_ref().ok_or("measurement finished")?;
+    let value = stored.value.as_ref().ok_or("measurement finished")?;
     if value["sessionId"].as_str() != Some(session) { return Err("stale measurement".into()); }
     let bad = value["bad"] == true && value["phase"] == "focus" && value["paused"] != true;
     drop(stored);

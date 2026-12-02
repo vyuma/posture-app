@@ -43,7 +43,7 @@ final class PetPlaybackTests: XCTestCase {
         let until = Date().addingTimeInterval(seconds)
         let timeout = until.addingTimeInterval(2)
         var unexpected = Set<String>()
-        while Date() < until || (untilSettled && rig.animationView.isAnimationPlaying && Date() < timeout) {
+        while Date() < until || (untilSettled && (rig.isPlayingClip || rig.animationView.isAnimationPlaying) && Date() < timeout) {
             try update?()
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
             for key in root.animationKeys() ?? [] {
@@ -116,7 +116,7 @@ final class PetPlaybackTests: XCTestCase {
             widget.layoutSubtreeIfNeeded()
         }
         try update(false)
-        try sample(rig, seconds: 0.3, ranges: []) { try update(false) }
+        try sample(rig, seconds: 1.1, ranges: [3..<33], untilSettled: true) { try update(false) }
         assertSettled(rig, "good")
         try update(true)
         try sample(rig, seconds: 1.35, ranges: []) { try update(true) }
@@ -143,6 +143,7 @@ final class PetPlaybackTests: XCTestCase {
         try update("king-nago")
         let king = try XCTUnwrap(rig.animationView.animation)
         XCTAssertFalse(original === king)
+        try sample(rig, seconds: 0.03, ranges: [3..<33], untilSettled: true)
         try update("king-nago", scene: "doze")
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             XCTAssertTrue(rig.animationView.isAnimationPlaying)
@@ -162,11 +163,139 @@ final class PetPlaybackTests: XCTestCase {
         XCTAssertTrue(rig.animationView.animation === king)
         try widget.update(json: nil)
         try update("king-nago", scene: "daily")
+        try sample(rig, seconds: 0.03, ranges: [3..<33, 93..<123], untilSettled: true)
         assertSettled(rig, "good")
         try update("king-nago", session: "new-session", scene: "daily")
         XCTAssertEqual(rig.animationView.isAnimationPlaying, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         try update("../king-nago")
         XCTAssertFalse(rig.animationView.animation === king)
+    }
+    private func visibilitySnapshot(_ id: String, _ pose: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "sessionId": "visibility", "characterId": id, "phase": pose == "rest" ? "rest" : "focus",
+            "paused": pose == "paused", "bad": pose == "bad", "remainingMs": 15000, "durationMs": 25000,
+            "cycle": 1, "cycles": 1
+        ])
+    }
+
+    func testEveryCharacterActuallyEntersAndExitsInEachWidgetPose() throws {
+        let widget = try PetWidget(path: widgetAssets.appendingPathComponent("normal-nago.json").path,
+                                   reduceMotion: { false }) { _, _ in }
+        let window = host(widget)
+        // The Store orders its panel front before delivering the first snapshot.
+        // An unordered window can leave the initial CA layer clock suspended.
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.ignoresMouseEvents = true
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        let rig = try XCTUnwrap(findRig(widget))
+        rig.animationView.animationSpeed = 12
+        let files = try FileManager.default.contentsOfDirectory(at: widgetAssets, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        XCTAssertEqual(files.count, 20)
+        for file in files {
+            let id = file.deletingPathExtension().lastPathComponent
+            for pose in ["good", "bad", "rest", "paused"] {
+                let data = try visibilitySnapshot(id, pose)
+                try widget.update(json: data)
+                XCTAssertFalse(widget.isHidden)
+                let enter = try XCTUnwrap(rig.animationView.frameTime(forMarker: "enter_" + pose))
+                XCTAssertTrue(rig.animationView.isAnimationPlaying, "Enter \(id) \(pose)")
+                try sample(rig, seconds: 0.01, ranges: [enter..<enter+30], untilSettled: true) {
+                    try widget.update(json: data)
+                }
+                XCTAssertFalse(rig.isPlayingClip, "Enter completion missing for \(id) \(pose), rendered \(rig.animationView.realtimeAnimationFrame)")
+                assertSettled(rig, pose)
+                var completed = false
+                try widget.update(json: nil) { completed = true }
+                XCTAssertFalse(widget.isHidden)
+                XCTAssertFalse(completed)
+                let exit = try XCTUnwrap(rig.animationView.frameTime(forMarker: "exit_" + pose))
+                XCTAssertTrue(rig.animationView.isAnimationPlaying, "Exit \(id) \(pose)")
+                try sample(rig, seconds: 0.01, ranges: [exit..<exit+30], untilSettled: true)
+                XCTAssertTrue(widget.isHidden, "Exit \(id) \(pose) still visible")
+                XCTAssertTrue(completed)
+            }
+        }
+    }
+
+    func testReopenCancelsOnlyTheOldHideAndReduceMotionFinishesTheCurrentHide() throws {
+        var reduce = false
+        let widget = try PetWidget(path: widgetAssets.appendingPathComponent("normal-nago.json").path,
+                                   reduceMotion: { reduce }) { _, _ in }
+        let window = host(widget)
+        defer { withExtendedLifetime(window) {} }
+        let rig = try XCTUnwrap(findRig(widget)), data = try visibilitySnapshot("hat-anago", "good")
+        try widget.update(json: data)
+        try sample(rig, seconds: 0.2, ranges: [3..<33])
+        var callbacks: [Int] = []
+        try widget.update(json: nil) { callbacks.append(1) }
+        XCTAssertNil(widget.hitTest(.zero))
+        try sample(rig, seconds: 0.05, ranges: [3..<33])
+        try widget.update(json: data)
+        try sample(rig, seconds: 0.02, ranges: [3..<33], untilSettled: true)
+        XCTAssertFalse(widget.isHidden)
+        XCTAssertTrue(callbacks.isEmpty)
+        assertSettled(rig, "good")
+        try widget.update(json: nil) { callbacks.append(2) }
+        try widget.update(json: nil) { callbacks.append(3) }
+        reduce = true
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        XCTAssertEqual(callbacks, [3])
+        XCTAssertTrue(widget.isHidden)
+        try widget.update(json: try visibilitySnapshot("hat-anago", "paused"))
+        assertSettled(rig, "paused")
+        try widget.update(json: data, generation: 10)
+        try widget.update(json: nil, generation: 9) { callbacks.append(-1) }
+        XCTAssertFalse(widget.isHidden)
+        try widget.update(json: nil, generation: 11) { callbacks.append(4) }
+        try widget.update(json: data, generation: 10)
+        XCTAssertEqual(callbacks, [3, 4])
+        XCTAssertTrue(widget.isHidden)
+    }
+    private static var bridgeExits: [UInt64] = []
+
+    func testStoreBridgeAcknowledgesOnlyTheCurrentDepartureDuringSceneOrPosePlayback() throws {
+        _ = NSApplication.shared
+        let path = widgetAssets.appendingPathComponent("normal-nago.json").path
+        let pointer = try XCTUnwrap(path.withCString { createPet($0, { _, _ in }) })
+        let widget = Unmanaged<PetWidget>.fromOpaque(pointer).takeRetainedValue()
+        let window = host(widget)
+        defer { withExtendedLifetime(window) {} }
+        let rig = try XCTUnwrap(findRig(widget))
+        rig.animationView.animationSpeed = 6
+        Self.bridgeExits = []
+        func publish(_ json: Data?, _ version: UInt64) throws {
+            let callback: PetExitCallback = { version in PetPlaybackTests.bridgeExits.append(version) }
+            let accepted = try json.map { data in
+                try XCTUnwrap(String(data: data, encoding: .utf8)).withCString { updatePet(pointer, $0, version, callback) }
+            } ?? updatePet(pointer, nil, version, callback)
+            XCTAssertTrue(accepted)
+        }
+        let good = try visibilitySnapshot("oto-anago", "good")
+        var event = try XCTUnwrap(try JSONSerialization.jsonObject(with: good) as? [String: Any])
+        event["scene"] = ["id": "bridge-scene", "kind": "daily"]
+        try publish(good, 1)
+        try sample(rig, seconds: 0.02, ranges: [3..<33], untilSettled: true)
+        try publish(try JSONSerialization.data(withJSONObject: event), 2)
+        try sample(rig, seconds: 0.06, ranges: [670..<751])
+        try publish(nil, 3)
+        try sample(rig, seconds: 0.02, ranges: [93..<123], untilSettled: true)
+        XCTAssertEqual(Self.bridgeExits, [3])
+        XCTAssertTrue(widget.isHidden)
+
+        try publish(good, 4)
+        try sample(rig, seconds: 0.02, ranges: [3..<33], untilSettled: true)
+        try publish(try visibilitySnapshot("oto-anago", "rest"), 5)
+        try sample(rig, seconds: 0.06, ranges: [288..<318])
+        try publish(nil, 6)
+        try sample(rig, seconds: 0.02, ranges: [153..<183], untilSettled: true)
+        XCTAssertEqual(Self.bridgeExits, [3, 6])
+        try publish(good, 7)
+        try publish(nil, 6)
+        XCTAssertFalse(widget.isHidden)
+        XCTAssertEqual(Self.bridgeExits, [3, 6])
     }
     private let rasterWidth = 86, rasterHeight = 128
 
@@ -237,6 +366,10 @@ final class PetPlaybackTests: XCTestCase {
                 XCTAssertTrue(samples.allSatisfy { $0.contains(where: { $0 != 0 }) }, segment)
                 XCTAssertGreaterThan(Set(samples).count, 1, segment)
             }
+            // Each scrub schedules an AppKit display completion. Flush this
+            // character's captures before loading the next animation.
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
     }
 }

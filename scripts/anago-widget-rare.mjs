@@ -74,8 +74,35 @@ function illustratorShape(e) {
   return group(e.localName, outlines);
 }
 
+// Lift the outer corner furthest from the brooch. The shoulder stays sewn in
+// place and the inner seam stays below the timer while the hem rolls into view.
+function billowingCape(outline) {
+  const ease = value => {
+    const t = Math.max(0, Math.min(1, value));
+    return t * t * (3 - 2 * t);
+  };
+  function lifted(point, strength) {
+    const [x, y] = point;
+    const depth = ease((y - 108) / 178);
+    const edge = ease((x - 86) / 64);
+    return [x - strength * 9 * edge * depth, y - strength * (49 + 36 * edge) * depth];
+  }
+  const beats = [[.31, 0], [.48, .18], [.62, .65], [.75, 1], [.81, .91], [.93, .22], [.99, 0]];
+  return beats.map(([time, strength]) => {
+    if (!strength) return [time, outline];
+    const vertices = outline.v.map(point => lifted(point, strength));
+    const rounded = p => p.map(c => Math.round(c * 1000) / 1000);
+    const handles = vectors => vectors.map(([dx, dy], index) => {
+      const [x, y] = outline.v[index], [vx, vy] = vertices[index];
+      const tip = lifted([x + dx, y + dy], strength);
+      return rounded([tip[0] - vx, tip[1] - vy]);
+    });
+    return [time, { ...outline, v: vertices.map(rounded), i: handles(outline.i), o: handles(outline.o) }];
+  });
+}
+
 // Pivots and offsets below use the original 158.74 × 255.12 Illustrator artboard.
-export function rareWidgetRig(id, track) {
+export function rareWidgetRig(id, track, endFrame) {
   const file = new URL(`../src/features/characters/motion/${id}.svg`, import.meta.url);
   const root = xml.parseFromString(readFileSync(file, 'utf8'), 'image/svg+xml').documentElement;
   const source = kids(root);
@@ -86,7 +113,7 @@ export function rareWidgetRig(id, track) {
   const bodyMask = root.querySelector(maskSelector) ?? xml.parseFromString(readFileSync(
     new URL('../src/features/characters/motion/miira-nago.svg', import.meta.url), 'utf8'), 'image/svg+xml').querySelector(maskSelector);
   const bodyOutline = primitive(bodyMask)[0];
-  const common = { ddd: 0, ip: 0, op: 751, st: 0, sr: 1, ao: 0, bm: 0 };
+  const common = { ddd: 0, ip: 0, op: endFrame, st: 0, sr: 1, ao: 0, bm: 0 };
   const base = { a: constant([0, 0, 0]), p: constant([0, 0, 0]), s: constant([100, 100, 100]), r: constant(0), o: constant(100) };
 
   const head = { head: true };
@@ -97,28 +124,32 @@ export function rareWidgetRig(id, track) {
     const anchor = options.anchor;
     return restPoint(anchor, sourceUnit).map((v, i) => v - anchor[i]);
   }
-  function bendOutline(outline) {
+  function bendOutline(outline, daily) {
     const { upright, rest } = bendRestPath(outline, sourceUnit);
-    return track(upright, { rest });
+    return track(upright, daily ? { rest, daily: daily(upright) } : { rest });
   }
-  function bendArtwork(item, yOffset = 0) {
+  function bendArtwork(item, yOffset = 0, daily) {
     if (item.ty === 'gr') {
-      for (const child of item.it) bendArtwork(child, yOffset);
+      for (const child of item.it) bendArtwork(child, yOffset, daily);
     } else if (item.ty === 'sh') {
       const outline = item.ks.k;
       // Repeated mummy bands extend beyond the Illustrator crop. Bend them at
       // their actual height on the stem, in the same coordinates as the mask.
       const placed = yOffset === 0 ? outline : { ...outline, v: outline.v.map(([x, y]) => [x, y + yOffset]) };
-      item.ks = bendOutline(placed);
+      item.ks = bendOutline(placed, daily);
     }
   }
   function drawing(name, items, transform = {}, options = {}) {
     const ks = { ...base };
     if (options.head || options.anchor) ks.p = track([0, 0, 0], { rest: [...restPosition(options), 0] });
-    else if (!options.fixed) for (const item of items) bendArtwork(item, options.yOffset);
+    else if (!options.fixed) for (const item of items) bendArtwork(item, options.yOffset, options.dailyPath);
     const layer = { ...common, ty: 4, ind: layers.length + 2, parent: 1, nm: name, ks,
       shapes: [group(name, items, transform)] };
-    if (options.masked) layer.masksProperties = [{ mode: 'a', inv: false, pt: bendOutline(bodyOutline), o: constant(100), x: constant(0) }];
+    if (options.masked) {
+      // lottie-web converts relative mask tangents only on layers carrying this flag.
+      layer.hasMask = true;
+      layer.masksProperties = [{ mode: 'a', inv: false, pt: bendOutline(bodyOutline), o: constant(100), x: constant(0) }];
+    }
     layers.push(layer);
   }
   function skin(element) {
@@ -172,14 +203,14 @@ export function rareWidgetRig(id, track) {
       swivel([51.41, 51.15], { doze: [[.76, 0], [.85, -25], [.9, 6], [.97, 0]] }), head);
     art('White collar', [body[6]], {}, { anchor: [116.68, 95.17] });
     art('Cape hem', [body[7]], swivel([115, 97],
-      { daily: [[.22, 0], [.45, -2.9], [.61, -2.4], [.76, 3.5], [.9, -.8], [.98, 0]] }));
+      { daily: [[.22, 0], [.45, -2.9], [.61, -2.4], [.76, 3.5], [.9, -.8], [.98, 0]] }), { dailyPath: billowingCape });
     art('Brooch', [body[8]]);
     // The back rim stays seated as the front dips toward the brow; the head lifts before the crown follows.
     art('Gold crown', body.slice(9), swivel([60.5, 20],
       { doze: [[.30, 0], [.57, -23], [.66, -23], [.79, 2], [.91, 0]] },
-      { doze: [[.35, 0, 0], [.59, -5.5, 7.5], [.67, -5.5, 7.5],
+      { doze: [[.35, 0, 0], [.59, -4.5, 15.5], [.67, -4.5, 15.5],
         [.81, .35, .2], [.91, 0, 0]] }), head);
-    bodyRotation = { daily: [[.25, 0], [.44, -4.8], [.56, -4.8], [.73, .6], [.84, 0]] };
+    bodyRotation = { daily: [[.25, 0], [.44, -3], [.56, -3], [.73, .4], [.84, 0]] };
   } else if (id === 'miira-nago') {
     const body = kids(source[4]), bands = kids(source[5]);
     art('Loose side wrap', [source[1]], { ...swivel([65, 116], { daily: [[.14, 5], [.38, -22], [.66, -22], [.88, 0]] }),
@@ -197,7 +228,7 @@ export function rareWidgetRig(id, track) {
       { doze: [[.27, 0], [.48, -13], [.6, -15], [.7, -15], [.78, 2], [.9, 0]] },
       { doze: [[.27, 0, 0], [.5, 0, 3.5], [.69, 0, 3.5], [.78, 0, -1], [.9, 0, 0]] }), clipped);
     art('Crossed wrapping', bands.slice(2), {}, clipped);
-    bodyRotation = { daily: [[.15, 1.5], [.36, -4], [.53, -2.5], [.67, 0], [.77, 2.5], [.93, 0]] };
+    bodyRotation = { daily: [[.15, .9], [.36, -2.5], [.53, -1.5], [.67, 0], [.77, 1.5], [.93, 0]] };
   } else if (id === 'sakura-nago') {
     const body = kids(source[6]);
     art('Blossom behind head', source.slice(2, 6), {}, head);
@@ -218,17 +249,17 @@ export function rareWidgetRig(id, track) {
     const petalPivot = [73, 123];
     art('Drifting cherry petal', [source[7]], {
       a: constant(petalPivot), s: constant([66, 66]),
-      p: track([65, 17], { daily: [[.17, [59, 30]], [.32, [51, 49]], [.45, [51, 49]],
-        [.57, [40, 43]], [.75, [30, 30]], [.91, [24, 28]]] }),
+      p: track([28, 22], { daily: [[.16, [24, 38]], [.23, [30, 51]], [.33, [47, 54]], [.45, [47, 54]],
+        [.53, [39, 57]], [.61, [27, 53]], [.73, [18, 40]], [.91, [21, 26]]] }),
       r: track(-33, { daily: [[.17, 10], [.33, 65], [.46, 65], [.62, 130], [.89, 186]] }),
       o: track(0, { daily: [[.07, 0], [.16, 100], [.77, 100], [.94, 0]] }),
     }, { fixed: true });
-    bodyRotation = { daily: [[.26, 0], [.43, -2.5], [.57, 2], [.79, .6], [.95, 0]] };
+    bodyRotation = { daily: [[.26, 0], [.43, -1.5], [.57, 1.2], [.79, .4], [.95, 0]] };
   } else throw new Error(`No rare widget artwork for ${id}`);
 
-  // 4× matches the normal character's 226px stem exactly.
+  // Four times the artboard size matches Shima. Turn at the timer edge so the lower stem stays planted.
   layers.push({ ...common, ty: 3, ind: 1, nm: 'Illustrator portrait pivot',
-    ks: { ...base, a: constant([89.74, 163, 0]), p: constant([358.96, 652, 0]),
+    ks: { ...base, a: constant([89.74, 237.25, 0]), p: constant([358.96, 949, 0]),
       s: constant([400, 400, 100]), r: track(0, bodyRotation) } });
   return { layers: layers.reverse() };
 }

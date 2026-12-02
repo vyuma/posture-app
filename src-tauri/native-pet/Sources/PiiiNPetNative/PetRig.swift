@@ -6,8 +6,11 @@ public final class PetRig: NSView {
     public let animationView: LottieAnimationView
     private var current = "good"
     private var desired = "good"
-    private var moving = false
+    private(set) var isPlayingClip = false
     private var playingScene = false
+    private var playbackID: UInt64 = 0
+    private var visibility: (pose: String, showing: Bool, visible: Double, hidden: Double)?
+    var didSettle: (() -> Void)?
     private let still: [String: AnimationFrameTime] = ["good": 0, "bad": 1, "rest": 2, "paused": 408]
     private let transitions: [String: (AnimationFrameTime, AnimationFrameTime)] = [
         "good:bad": (183, 212), "bad:good": (213, 287),
@@ -49,7 +52,7 @@ public final class PetRig: NSView {
         clipsToBounds = false
         animationView.clipsToBounds = false
         animationView.maskAnimationToBounds = false
-        animationView.backgroundBehavior = .continuePlaying
+        animationView.backgroundBehavior = .pauseAndRestore
         addSubview(animationView)
         animationView.currentFrame = 0
     }
@@ -60,9 +63,7 @@ public final class PetRig: NSView {
     }
     func loadCharacter(at path: String) throws {
         let animation = try Self.load(path)
-        animationView.stop()
-        moving = false
-        playingScene = false
+        interrupt()
         animationView.animation = animation
         settle()
     }
@@ -70,46 +71,103 @@ public final class PetRig: NSView {
         guard still[pose] != nil else { return }
         desired = pose == "bad" ? "good" : pose
         if reducedMotion || (playingScene && pose != "good") {
-            animationView.stop()
-            moving = false
-            playingScene = false
+            interrupt()
             if reducedMotion { current = desired }
             settle()
         }
         advance()
     }
+    private func interrupt() {
+        playbackID &+= 1
+        isPlayingClip = false
+        visibility = nil
+        playingScene = false
+        animationView.pause()
+    }
+
+    // A quick reversal retraces the visible part of the current clip. The
+    // authored opposite marker starts at an endpoint the pet has not reached.
+    func setVisible(_ showing: Bool, pose: String, reducedMotion: Bool, completion: @escaping () -> Void) {
+        let previous = visibility
+        let frame = animationView.realtimeAnimationFrame
+        interrupt()
+        desired = pose == "bad" ? "good" : pose
+        current = desired
+        let finish = { [weak self] in
+            guard let self else { return }
+            if showing { self.finishPose() }
+            completion()
+        }
+        let marker = (showing ? "enter_" : "exit_") + pose
+        guard !reducedMotion, let start = animationView.frameTime(forMarker: marker),
+              let duration = animationView.durationFrameTime(forMarker: marker), duration > 0 else {
+            finish()
+            return
+        }
+        let from: Double, to: Double
+        if let previous, previous.showing != showing {
+            current = previous.pose == "bad" ? "good" : previous.pose
+            from = min(max(frame, min(previous.visible, previous.hidden)), max(previous.visible, previous.hidden))
+            to = showing ? previous.visible : previous.hidden
+            visibility = (previous.pose, showing, previous.visible, previous.hidden)
+        } else {
+            from = start; to = (start + duration).nextDown
+            visibility = (pose, showing, showing ? to : from, showing ? from : to)
+        }
+        guard abs(to - from) > 0.001 else {
+            visibility = nil
+            finish()
+            return
+        }
+        // Commit the first visible frame now. A newly loaded renderer may still
+        // have an uncommitted layer tree from the previous character.
+        hold(at: from)
+        CATransaction.flush()
+        play(start: from, end: to) { [weak self] in
+            if !showing { self?.hold(at: to) }
+            finish()
+        }
+    }
+
     func playScene(_ name: String) -> Bool {
-        guard !moving, current == "good", desired == "good", ["doze", "daily"].contains(name),
+        guard !isPlayingClip, current == "good", desired == "good", ["doze", "daily"].contains(name),
               let start = animationView.frameTime(forMarker: name),
               let duration = animationView.durationFrameTime(forMarker: name), duration > 0 else { return false }
         playingScene = true
-        play(start: start, end: start + duration)
+        play(start: start, end: (start + duration).nextDown) { [weak self] in self?.finishPose() }
         return true
     }
-    private func settle() {
-        animationView.currentFrame = still[current]!
+    private func settle() { hold(at: still[current]!) }
+    private func hold(at frame: Double) {
+        animationView.currentFrame = frame
         // Lottie 4.6.1 can add an implicit sweep across the atlas when a segment ends.
         let playback = animationView.layer?.sublayers?.compactMap { $0 as? LottieAnimationLayer }.first
         playback?.animationLayer?.removeAnimation(forKey: "currentFrame")
         animationView.forceDisplayUpdate()
     }
     private func advance() {
-        guard !moving, current != desired else { return }
+        guard !isPlayingClip, current != desired else { return }
         let next = desired
         let range = transitions[current + ":" + next]
         current = next
         guard let range else { settle(); return }
-        play(start: range.0, end: range.1 + 1)
+        play(start: range.0, end: (range.1 + 1).nextDown) { [weak self] in self?.finishPose() }
     }
-    private func play(start: AnimationFrameTime, end: AnimationFrameTime) {
-        moving = true
-        // Web segment ends are exclusive. Keep its duration without sampling the next pose.
-        animationView.play(fromFrame: start, toFrame: end.nextDown, loopMode: .playOnce) { [weak self] finished in
-            guard let self, finished else { return }
-            self.moving = false
+    private func finishPose() {
+        settle()
+        advance()
+        if !isPlayingClip { didSettle?() }
+    }
+    private func play(start: AnimationFrameTime, end: AnimationFrameTime, completion: @escaping () -> Void) {
+        playbackID &+= 1
+        let id = playbackID
+        isPlayingClip = true
+        animationView.play(fromFrame: start, toFrame: end, loopMode: .playOnce) { [weak self] finished in
+            guard let self, finished, self.playbackID == id else { return }
+            self.isPlayingClip = false
             self.playingScene = false
-            self.settle()
-            self.advance()
+            self.visibility = nil
+            completion()
         }
     }
 }

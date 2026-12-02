@@ -1,6 +1,8 @@
 import motion from '../../../shared/widget-motion.json';
 import type { WidgetState } from './Widget';
 export type WidgetPose = 'good' | 'bad' | 'rest' | 'paused';
+// Keep the trailing sleep glyph visible while the warning layout grows faster than the waking animation.
+export const WARNING_CLIP_LEFT = 48;
 export const WIDGET_STILL: Record<WidgetPose, number> = motion.still;
 export const WIDGET_TRANSITIONS: Record<string, number[]> = motion.transitions;
 // Bad posture keeps the neutral artwork; growth and shaking carry the warning.
@@ -16,6 +18,7 @@ export function widgetGeometry(pose: WidgetPose, growth: number, availableHeight
   const fit = Math.max(0, Math.min(1, (availableHeight - 300) / 253.11, (availableWidth - 276) / 144));
   const g = pose === 'bad' || pose === 'good' ? Math.max(0, Math.min(growth, fit)) : 0;
   const scale = pose === 'rest' ? 27.3894 / 226 : pose === 'paused' ? 35.9935 / 226 : (34.5135 + (75.2396 - 34.5135) * g) / 226;
+  const clipLeft = pose === 'bad' ? WARNING_CLIP_LEFT : 0;
   const bubbleWidth = pose === 'rest' ? 124.55 : pose === 'bad' ? 163.13 + 80.46 * g : 110;
   const bubbleHeight = 35 + 18.26 * g, bubbleAngle = 7.71 + 7.32 * g;
   // Figma's top coordinate is the rotated balloon's bounding edge.
@@ -23,7 +26,7 @@ export function widgetGeometry(pose: WidgetPose, growth: number, availableHeight
   return {
     growth: g, rigWidth: 860 * scale, rigHeight: 1280 * scale,
     rigLeft: 88 - 650 * scale, rigTop: (pose === 'paused' ? -149 : -145) - 200.6 * g,
-    maskLeft: 5 - 97 * g, maskTop: -166 - 226 * g, maskWidth: 150 + 177 * g, maskHeight: 191.72 + 226.23 * g,
+    maskLeft: 5 - 97 * g - clipLeft, maskTop: -166 - 226 * g, maskWidth: 150 + 177 * g + clipLeft, maskHeight: 191.72 + 226.23 * g,
     bubbleLeft: pose === 'rest' ? 2 : pose === 'bad' ? -1.32 - 36.82 * g : 27.4,
     bubbleTop: pose === 'rest' ? -160 : (pose === 'bad' ? -195.89 : -192) - 253.11 * g + bubbleOffsetY,
     bubbleWidth, bubbleHeight, bubbleAngle,

@@ -3,13 +3,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { EXPRESSION_POSES } from './anago-expression-source.mjs';
 import { makeSegmentLayers } from './build-anago-overlay-lottie.mjs';
 import { portraitWidgetRig } from './anago-widget-portraits.mjs';
+import { portraitSleepLayer, fixShimaSleep } from './anago-widget-art/sleep.mjs';
 import { rareWidgetRig } from './anago-widget-rare.mjs';
 
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
-const { still, transitions, scenes } = json('../shared/widget-motion.json');
-const endFrame = scenes.daily[1] + 1;
-const entrances = {good: [3, 32], bad: [33, 62], rest: [63, 92]};
-const exits = {good: [93, 122], bad: [123, 152], rest: [153, 182]};
+const { still, transitions, scenes, entrances, exits } = json('../shared/widget-motion.json');
+const endFrame = exits.paused[1] + 1;
 const fixed = k => ({a: 0, k});
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const valueArray = value => Array.isArray(value) ? value : [value];
@@ -32,7 +31,11 @@ function track(neutral, changes = {}) {
   const pose = name => changes[name] ?? neutral;
   const points = new Map(Object.entries(still).map(([name, frame]) => [frame, pose(name)]));
   for (const intervals of [entrances, exits]) {
-    for (const [name, [a, b]] of Object.entries(intervals)) { points.set(a, pose(name)); points.set(b, pose(name)); }
+    for (const [name, [a, b]] of Object.entries(intervals)) {
+      const visiblePose = pose(name === 'bad' ? 'good' : name);
+      points.set(a, visiblePose);
+      points.set(b, visiblePose);
+    }
   }
   for (const [transition, [a, b]] of Object.entries(transitions)) {
     const [from, to] = transition.split(':');
@@ -53,27 +56,36 @@ function transformLayer(ind, name, ks) {
     ks: {o: fixed(100), a: fixed([0,0,0]), s: fixed([100,100,100]), r: fixed(0), p: fixed([0,0,0]), ...ks}};
 }
 
+function arrivalAndDeparture(ind) {
+  const offset = new Map([[0, [0, 0, 0]]]);
+  const hidden = [0, 1200, 0], shown = [0, 0, 0];
+  for (const [a, b] of Object.values(entrances)) {
+    offset.set(a, hidden); offset.set(a + 22, [0, -12, 0]); offset.set(b, shown);
+  }
+  for (const [a, b] of Object.values(exits)) {
+    offset.set(a, shown); offset.set(a + 7, [0, -6, 0]); offset.set(b, hidden);
+  }
+  // The previous departure ends just before the ordinary transitions begin.
+  offset.set(transitions['good:bad'][0], shown);
+  offset.set(still.rest, shown);
+  offset.set(scenes.daily[1], shown);
+  return transformLayer(ind, 'Widget / arrival and departure', { p: keys(offset) });
+}
+
 function portraitComposition(rig, id) {
   const {layers, assets = []} = rig;
   let index = Math.max(...layers.map(l => l.ind)) + 1;
   const root = transformLayer(index++, 'Posture / planted stem', {
-    a: fixed([360, 940, 0]), p: fixed([650, 940, 0]),
+    a: fixed([360, 949, 0]), p: fixed([650, 949, 0]),
     r: track(0, {bad:2.5, doze:[[.22,-1.2],[.55,-6],[.63,-5.8],[.71,1.4],[.85,0]]}),
     s: track([100,100,100], {doze:[[.55,[101,97,100]],[.71,[100,100.5,100]]]}),
   });
   for (const l of layers) if (l.parent == null) l.parent = root.ind;
   const sleep = structuredClone(normalSource.layers.find(l => l.ip === still.rest && l.nm.endsWith(' / Sleep Zs')));
   sleep.ind = index++; sleep.nm = 'Rest / sleeping'; sleep.ip = 0; sleep.op = endFrame;
-  sleep.ks.o = track(0, {rest:100});
-  const entry = transformLayer(index, 'Widget / arrival and departure', {});
-  const offset = new Map([[0, [0,0,0]], [2, [0,0,0]], [183, [0,0,0]]]);
-  for (const [a,b] of Object.values(entrances)) {
-    offset.set(a,[0,1000,0]); offset.set(a+22,[0,-12,0]); offset.set(b,[0,0,0]);
-  }
-  for (const [a,b] of Object.values(exits)) {
-    offset.set(a,[0,0,0]); offset.set(a+7,[0,-6,0]); offset.set(b,[0,1000,0]);
-  }
-  entry.ks.p = keys(offset); root.parent = entry.ind; sleep.parent = entry.ind;
+  portraitSleepLayer(sleep, track);
+  const entry = arrivalAndDeparture(index);
+  root.parent = entry.ind; sleep.parent = entry.ind;
   return {v:'5.13.0', fr:30, ip:0, op:endFrame, w:860, h:1280, ddd:0,
     nm:`PiiiN / ${id} widget`, assets, layers:[sleep, ...layers, root, entry]};
 }
@@ -83,6 +95,27 @@ function normalComposition() {
   const animation = structuredClone(normalSource);
   animation.op = endFrame;
   let index = Math.max(...animation.layers.map(l => l.ind)) + 1;
+  // Reuse Shima's exact still artwork for each arrival. Warnings show the
+  // neutral face while the host supplies the size change and shake.
+  const visibilityStarts = new Set([...Object.values(entrances), ...Object.values(exits)].map(([a]) => a));
+  animation.layers = animation.layers.filter(layer => !visibilityStarts.has(layer.ip));
+  fixShimaSleep(animation.layers, still, transitions);
+  const entry = arrivalAndDeparture(index++);
+  for (const intervals of [entrances, exits]) {
+    for (const [name, [start, end]] of Object.entries(intervals)) {
+      const frame = still[name === 'bad' ? 'good' : name];
+      const copies = structuredClone(normalSource.layers.filter(layer => layer.ip === frame));
+      const indices = new Map(copies.map(l => [l.ind, index++]));
+      for (const layer of copies) {
+        layer.ind = indices.get(layer.ind);
+        if (layer.tp != null) layer.tp = indices.get(layer.tp);
+        layer.parent = entry.ind;
+        layer.ip = start; layer.op = end + 1;
+      }
+      animation.layers.push(...copies);
+    }
+  }
+  animation.layers.push(entry);
   for (const [name, [start, end]] of Object.entries(scenes)) {
     // Separated prop layers aren't needed here. The original stripe, eye and spine paths form Shima.
     const cues = name === 'doze'
@@ -118,7 +151,7 @@ const output = new URL('../public/animations/widget/', import.meta.url);
 mkdirSync(output, {recursive:true});
 for (const id of [...Object.keys(grades), ...additions.map(x => x.id)]) {
   const animation = id === 'normal-nago' ? normalComposition() :
-    portraitComposition((grades[id] ? portraitWidgetRig : rareWidgetRig)(id, track), id);
+    portraitComposition((grades[id] ? portraitWidgetRig : rareWidgetRig)(id, track, endFrame), id);
   animation.markers = markers;
   writeFileSync(new URL(id+'.json', output), JSON.stringify(animation) + '\n');
 }

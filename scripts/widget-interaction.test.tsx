@@ -6,7 +6,13 @@ const browser = new Window({ url: 'https://example.test/app' });
 Object.assign(globalThis, { window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage, location: browser.location,
   requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
   innerWidth: 1512, innerHeight: 982, matchMedia: browser.matchMedia.bind(browser), IS_REACT_ACT_ENVIRONMENT: true });
-mock.module('../src/features/work/WidgetPetRig', () => ({ WidgetPetRig: () => <div data-pet /> }));
+let completeExit: (() => void) | undefined;
+mock.module('../src/features/work/WidgetPetRig', () => ({
+  WidgetPetRig: ({presence, onExited}: {presence: string; onExited: () => void}) => {
+    completeExit = onExited;
+    return <div data-pet data-presence={presence} />;
+  },
+}));
 mock.module('../src/features/work/WidgetTimerText', () => ({ WidgetTimerText: ({time}: {time:string}) => <b>{time}</b> }));
 const { Widget } = await import('../src/features/work/Widget');
 const host = document.createElement('div'); document.body.append(host); let root = createRoot(host);
@@ -68,4 +74,37 @@ test('outgoing feedback keeps its width until the existing fade has finished', a
   await act(() => new Promise(resolve => setTimeout(resolve, 350)));
   expect(host.querySelector('.work-widget-speech span')!.textContent).toBe('顔が近い！');
   expect(width()).toBeLessThan(before);
+});
+
+
+test('closing retains the timer until the pet exits; reopening cancels concealment', async () => {
+  let hidden = 0;
+  const onHidden = () => { hidden++; };
+  const show = (value: typeof state | null) => act(() => root.render(<Widget state={value} onAction={() => {}} onHidden={onHidden} />));
+  await show(state);
+  const pet = host.querySelector('[data-pet]');
+  await show(null);
+  expect(host.querySelector('aside')?.hasAttribute('inert')).toBe(true);
+  expect(pet?.getAttribute('data-presence')).toBe('exiting');
+  expect(hidden).toBe(0);
+  await show(state);
+  expect(host.querySelector('[data-pet]')).toBe(pet);
+  expect(pet?.getAttribute('data-presence')).toBe('visible');
+  expect(host.querySelector('aside')?.hasAttribute('inert')).toBe(false);
+  await show(null);
+  await act(() => completeExit?.());
+  expect(host.querySelector('aside')).toBeNull();
+  expect(hidden).toBe(1);
+  await show({...state,sessionId:'next-session'});
+  expect(host.querySelector('[data-pet]')).not.toBe(pet);
+});
+
+test('an already hidden widget acknowledges a new host close without waiting for an asset', async () => {
+  let generation = 0;
+  const draw = (value: number) => act(() => root.render(<Widget state={null} onAction={() => {}} onHidden={() => { generation = value; }} />));
+  await draw(8);
+  expect(generation).toBe(8);
+  await draw(10);
+  expect(generation).toBe(10);
+  expect(host.querySelector('aside')).toBeNull();
 });

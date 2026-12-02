@@ -81,6 +81,6 @@ export default function WorkPreview() {
   {finishOpen && <FinishDialog onContinue={() => setFinishOpen(false)} onFinish={() => { setFinishOpen(false); setScreen('result'); }} />}
   {settingsOpen && <TimelapseSettings value={videoSettings} onChange={setVideoSettings} onClose={() => setSettingsOpen(false)}><NextRewardSetting collection={collection} onChange={async id => { setCollection(value => ({ ...value, nextRewardId: id })); }} /></TimelapseSettings>}
   {detail && <Dialog title="獲得カードの詳細" className="work-detail-dialog" onClose={() => setDetail(null)}><ResultCard session={detail} variant="collection" /></Dialog>}
-  {!isDesktop && widget && <Widget state={widget} onAction={action => { if (action === 'finish') { publish(null); } else if (action !== 'open') { publish({ ...widget, paused: action === 'pause' }); } }} />}
+  {!isDesktop && <Widget state={widget} onAction={action => { if (action === 'finish') { publish(null); } else if (widget && action !== 'open') { publish({ ...widget, paused: action === 'pause' }); } }} />}
   </div></div>;
 }

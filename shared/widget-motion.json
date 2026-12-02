@@ -1,5 +1,7 @@
 {
   "still": { "good": 0, "bad": 1, "rest": 2, "paused": 408 },
+  "entrances": { "good": [3, 32], "bad": [33, 62], "rest": [63, 92], "paused": [751, 780] },
+  "exits": { "good": [93, 122], "bad": [123, 152], "rest": [153, 182], "paused": [781, 810] },
   "transitions": {
     "good:bad": [183, 212], "bad:good": [213, 287],
     "good:rest": [288, 317], "rest:good": [318, 347],

@@ -11,6 +11,15 @@ describe('widget state and recording compatibility', () => {
     expect(widgetGrowth({...focus,paused:true},20000)).toBe(0);
     expect(widgetGrowth({...focus,phase:'rest'},20000)).toBe(0);
   });
+  test('warning reveals the waking glyph on the left and keeps the same rig origin and right edge', () => {
+    for (const growth of [0, .5, 1]) {
+      const base = widgetGeometry('good', growth, 982), warning = widgetGeometry('bad', growth, 982);
+      expect(warning.maskLeft).toBe(base.maskLeft - 48);
+      expect(warning.maskLeft + warning.maskWidth).toBe(base.maskLeft + base.maskWidth);
+      expect([warning.rigLeft, warning.rigTop, warning.rigWidth, warning.rigHeight, warning.maskTop, warning.maskHeight])
+        .toEqual([base.rigLeft, base.rigTop, base.rigWidth, base.rigHeight, base.maskTop, base.maskHeight]);
+    }
+  });
   test('growth starts immediately, reaches maximum in 3 seconds and respects motion limits', () => {
     expect(widgetGrowth(focus,9000)).toBe(0);
     expect(widgetGrowth(focus,10000)).toBe(0);
@@ -22,7 +31,7 @@ describe('widget state and recording compatibility', () => {
     expect(widgetGrowth(focus,90000)).toBe(1);
     expect(widgetGrowth(focus,90000,true)).toBe(0);
     const full = widgetGeometry('bad',1,982), short = widgetGeometry('bad',1,492);
-    expect(full.maskWidth).toBe(327); expect(full.maskHeight).toBeCloseTo(417.95, 2);
+    expect(full.maskWidth).toBe(375); expect(full.maskHeight).toBeCloseTo(417.95, 2);
     expect(short.growth).toBeLessThan(1);
     for(const h of [300,492,720,822,982]) {
       const g=widgetGeometry('bad',1,h);

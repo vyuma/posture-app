@@ -1,5 +1,5 @@
 import type { WidgetPose } from './widgetPresentation';
-import { widgetGeometry } from './widgetPresentation';
+import { WARNING_CLIP_LEFT, widgetGeometry } from './widgetPresentation';
 export type Point = { x: number; y: number };
 export type Viewport = { width: number; height: number };
 export type WidgetBounds = { left: number; top: number; right: number; bottom: number };
@@ -11,8 +11,10 @@ export function widgetBounds(pose: WidgetPose, g: ReturnType<typeof widgetGeomet
   const extraY = (Math.abs(g.bubbleWidth * Math.sin(angle)) + Math.abs(g.bubbleHeight * Math.cos(angle)) - g.bubbleHeight) / 2;
   const shadowSide = 24 * g.growth;
   const shadowBottom = 3.4049 + 4.01779 * g.growth + 3 * (6.8098 + 8.0356 * g.growth);
+  // Extra paint space for the waking glyph must not displace the timer when dragged to an edge.
+  const layoutLeft = g.maskLeft + (pose === 'bad' ? WARNING_CLIP_LEFT : 0);
   return {
-    left: Math.min(0, pose === 'rest' ? -60 : g.maskLeft - shadowSide, g.bubbleLeft - extraX - 12),
+    left: Math.min(0, pose === 'rest' ? -60 : layoutLeft - shadowSide, g.bubbleLeft - extraX - 12),
     top: Math.min(g.maskTop, g.bubbleTop - extraY - 12),
     right: Math.max(186, pose === 'rest' ? 178 : g.maskLeft + g.maskWidth + shadowSide, g.bubbleLeft + g.bubbleWidth + extraX + 12),
     bottom: Math.max(75, g.maskTop + g.maskHeight + shadowBottom),

@@ -73,6 +73,8 @@ struct PetGeometry {
         let pose = state.pose
         let growth = !reduced && pose == "bad" ? clamp((now - (state.badSince ?? now))/3000) : 0
         let g = min(growth, clamp((height - 40 - 300)/253.11), clamp((availableWidth - 276)/144))
+        // Waking Zs extend left of the rapidly growing warning artwork.
+        let clipLeft = pose == "bad" ? 48.0 : 0.0
         let scale = pose == "rest" ? 27.3894/226 : pose == "paused" ? 35.9935/226 : (34.5135 + 40.7261*g)/226
         var left = pose == "rest" ? 2 : pose == "bad" ? -1.32 - 36.82*g : 27.4
         var width = pose == "rest" ? 124.55 : pose == "bad" ? 163.13 + 80.46*g : 110
@@ -90,7 +92,7 @@ struct PetGeometry {
             extraHeight = Double(lines.count - 1)*(16 + 8*g); bubbleHeight += extraHeight
         }
         return Self(values: [g, 860*scale, 1280*scale, 88-650*scale, (pose == "paused" ? -149 : -145)-200.6*g,
-                             pose == "rest" ? -60 : 5-97*g, -166-226*g, pose == "rest" ? 238 : 150+177*g, 191.72+226.23*g,
+                             pose == "rest" ? -60 : 5-97*g-clipLeft, -166-226*g, pose == "rest" ? 238 : 150+177*g+clipLeft, 191.72+226.23*g,
                              left, (pose == "rest" ? -160 : (pose == "bad" ? -195.89 : -192)-253.11*g+bubbleOffsetY)-extraHeight, width, bubbleHeight, bubbleAngle, font, 16+8*g, tracking], speechMaxWidth: maxWidth, speechPadding: padding)
     }
     func between(_ other: Self, _ t: Double) -> Self { Self(values: zip(values, other.values).map { $0 + ($1-$0)*t }, speechMaxWidth: other.speechMaxWidth, speechPadding: other.speechPadding) }
@@ -139,6 +141,9 @@ public final class PetWidget: NSView {
     private let artwork = FlippedView(), speechView = SpeechView(), bar = BarView()
     private let timeButton = PetButton(), toggleButton = PetButton(), stopButton = PetButton()
     private var state: PetState?
+    private var exiting = false
+    private var latestGeneration: UInt64?
+    private var didHide: (() -> Void)?
     private var mouseDownPoint: NSPoint?
     private var timer: Timer?
     private var geometry: PetGeometry?, geometryStart: PetGeometry?, target: PetGeometry?
@@ -147,13 +152,18 @@ public final class PetWidget: NSView {
     private var shadowGrowth: Double?
     private let action: (String, String) -> Void
     private var reduceObserver: NSObjectProtocol?
-    private var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    public init(path: String, action: @escaping (String, String) -> Void) throws {
+    private let reduceMotion: () -> Bool
+    private var reduced: Bool { reduceMotion() }
+    public init(path: String, reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+                action: @escaping (String, String) -> Void) throws {
+        self.reduceMotion = reduceMotion
         defaultRigURL = URL(fileURLWithPath: path)
         loadedRigURL = defaultRigURL
         rig = try PetRig(path: path)
         self.action = action
         super.init(frame: .zero)
+        isHidden = true
+        rig.didSettle = { [weak self] in self?.playRequestedScene() }
         wantsLayer = true; clipsToBounds = false
         autoresizingMask = [.width,.height]
         for view in [shadowView,maskView,shakeView,artwork] { view.wantsLayer = true; view.clipsToBounds = false }
@@ -174,7 +184,14 @@ public final class PetWidget: NSView {
         stopButton.render = { [weak self] ctx, _ in self?.drawIcon(ctx, "stop") }
         setAccessibilityElement(false)
         reduceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let state = self.state else { return }; self.rig.setPose(state.pose, reducedMotion: self.reduced); self.tick()
+            guard let self, let state = self.state else { return }
+            if self.exiting {
+                if self.reduced { self.leave(pose: state.pose) }
+            } else {
+                self.rig.setPose(state.pose, reducedMotion: self.reduced)
+                self.playRequestedScene()
+                self.tick()
+            }
         }
     }
     required init?(coder: NSCoder) { nil }
@@ -195,29 +212,57 @@ public final class PetWidget: NSView {
         }
         loadedRigURL = url
     }
-    public func update(json: Data?) throws {
-        let next = try json.map { try JSONDecoder().decode(PetState.self, from: $0) }
+    private func playRequestedScene() {
+        guard !exiting, let state, let scene = state.scene, scene.id != lastSceneID else { return }
+        if state.pose != "good" || reduced || rig.playScene(scene.kind) { lastSceneID = scene.id }
+    }
+    private func leave(pose: String) {
+        rig.setVisible(false, pose: pose, reducedMotion: reduced) { [weak self] in
+            guard let self, self.exiting else { return }
+            self.isHidden = true
+            self.state = nil
+            self.geometry = nil
+            self.speechView.reset()
+            self.exiting = false
+            let completion = self.didHide
+            self.didHide = nil
+            completion?()
+        }
+    }
+    public func update(json: Data?, generation: UInt64? = nil, onHidden: (() -> Void)? = nil) throws {
+        if let generation {
+            if let latestGeneration, generation <= latestGeneration { return }
+            latestGeneration = generation
+        }
+        guard let json else {
+            guard let state else { onHidden?(); return }
+            didHide = onHidden
+            guard !exiting else { return }
+            exiting = true
+            mouseDownPoint = nil
+            compactAt = nil
+            timer?.invalidate(); timer = nil
+            leave(pose: state.pose)
+            return
+        }
+        let next = try JSONDecoder().decode(PetState.self, from: json)
         let now = Date().timeIntervalSince1970*1000
-        let fresh = next?.sessionId != state?.sessionId
-        let changed = next?.pose != state?.pose
-        let characterChanged = next?.characterId != state?.characterId
-        if let next, fresh || characterChanged { try selectCharacter(next.characterId) }
-        if fresh || next == nil { mouseDownPoint = nil }
-        if let next, next.sessionId != sceneSessionID {
+        let opening = state == nil || exiting
+        let fresh = next.sessionId != state?.sessionId
+        let changed = next.pose != state?.pose
+        let characterChanged = next.characterId != state?.characterId
+        if fresh || characterChanged { try selectCharacter(next.characterId) }
+        exiting = false
+        didHide = nil
+        if fresh || opening { mouseDownPoint = nil; speechView.reset(); geometry = nil }
+        if next.sessionId != sceneSessionID {
             sceneSessionID = next.sessionId
             lastSceneID = nil
         }
         state = next
-        guard let next else { timer?.invalidate(); timer = nil; rig.setPose("good", reducedMotion: true); isHidden = true; speechView.reset(); geometry = nil; return }
         isHidden = false
-        if fresh { speechView.reset(); geometry = nil }
-        if changed || fresh || characterChanged {
+        if changed || fresh || characterChanged || opening {
             poseAt = now; compactAt = next.pose != "bad" ? now+1100 : nil; compacted = false
-            rig.setPose(next.pose, reducedMotion: fresh || characterChanged || reduced)
-        }
-        if let scene = next.scene, scene.id != lastSceneID,
-           next.pose != "good" || reduced || rig.playScene(scene.kind) {
-            lastSceneID = scene.id
         }
         speechView.update(next.speech, bad: next.pose == "bad", now: now, reduced: reduced)
         switch next.language {
@@ -241,6 +286,14 @@ public final class PetWidget: NSView {
         bar.state = next; bar.needsDisplay = true
         for button in [timeButton,toggleButton,stopButton] { button.needsDisplay = true }
         tick()
+        if opening || fresh {
+            // Attach and size the freshly revealed render layer before queuing the first segment.
+            layoutSubtreeIfNeeded()
+            rig.setVisible(true, pose: next.pose, reducedMotion: reduced) {}
+        } else if changed || characterChanged {
+            rig.setPose(next.pose, reducedMotion: characterChanged || reduced)
+        }
+        playRequestedScene()
     }
     public override func setFrameSize(_ newSize: NSSize) {
         let changed = frame.size != newSize
@@ -248,7 +301,7 @@ public final class PetWidget: NSView {
         if changed { tick() }
     }
     private func tick() {
-        guard let state else { return }
+        guard !exiting, let state else { return }
         let now = Date().timeIntervalSince1970*1000
         let next = PetGeometry.make(state, now, bounds.height, reduced, bounds.width, text: speechView.displayedText)
         if geometry == nil || reduced { geometry = next; target = next; geometryStart = next; geometryAt = now }
@@ -313,8 +366,9 @@ public final class PetWidget: NSView {
     @objc private func openMain() { send("open") }
     @objc private func toggle() { send(state?.paused == true ? "resume" : "pause") }
     @objc private func finish() { send("finish") }
-    private func send(_ command: String) { if let state { action(command,state.sessionId) } }
+    private func send(_ command: String) { if !exiting, let state { action(command,state.sessionId) } }
     public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !exiting, state != nil else { return nil }
         let local = convert(point,from:superview)
         for button in [timeButton,toggleButton,stopButton] where button.frame.contains(local) { return button }
         if NSBezierPath(roundedRect: bar.frame, xRadius: 32.5, yRadius: 32.5).contains(local) || shadowView.frame.contains(local) || speechView.bubbleHit.offsetBy(dx:speechView.frame.minX,dy:speechView.frame.minY).contains(local) { return self }

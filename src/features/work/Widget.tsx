@@ -1,5 +1,5 @@
 import { t, useAppLanguage } from "../i18n";
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { WidgetScene } from './widgetScenes';
 import { WidgetPetRig } from './WidgetPetRig';
 import { timeLabel } from './model';
@@ -13,7 +13,23 @@ import { widgetBounds } from './widgetPosition';
 import { speechGeometry } from './widgetPresentation';
 export type WidgetState = { characterId?: string; scene?: WidgetScene; sessionId: string; remainingMs: number; durationMs: number; phase: 'focus' | 'rest'; paused: boolean; bad: boolean; badSince: number | null; cycle: number; cycles: number; feedbackVersion?: 1; speech?: SpeechEvent | null };
 export type WidgetAction = 'pause' | 'resume' | 'finish' | 'open';
-export function Widget({ state, onAction, native = false, onDrag }: { state: WidgetState; onAction: (action: WidgetAction) => void; native?: boolean; onDrag?: () => void }) {
+type WidgetProps = { onAction: (action: WidgetAction) => void; native?: boolean; onDrag?: () => void };
+
+export function Widget({ state, onHidden, ...props }: WidgetProps & { state: WidgetState | null; onHidden?: () => void }) {
+  const retained = useRef(state);
+  const [departed, setDeparted] = useState(false);
+  useLayoutEffect(() => {
+    if (state) { retained.current = state; setDeparted(false); }
+  }, [state]);
+  const shown = state ?? (departed ? null : retained.current);
+  const finished = useCallback(() => setDeparted(true), []);
+  useEffect(() => { if (!shown) onHidden?.(); }, [!!shown, onHidden]);
+  return shown && <WidgetView key={shown.sessionId} {...props} state={shown} exiting={!state} onExited={finished} />;
+}
+
+function WidgetView({ state, onAction, native = false, onDrag, exiting, onExited }: WidgetProps & {
+  state: WidgetState; exiting: boolean; onExited: () => void;
+}) {
   useAppLanguage();
   const [motion, setMotion] = useState({ growth: 0, height: innerHeight, width: innerWidth, reduced: false });
   const pose = widgetPose(state);
@@ -34,11 +50,11 @@ export function Widget({ state, onAction, native = false, onDrag }: { state: Wid
   const variables = Object.fromEntries(Object.entries(geometry).filter(([, value]) => Number.isFinite(value)).map(([key, value]) => [`--widget-${key}`, `${value}${['growth'].includes(key) ? '' : key === 'bubbleAngle' ? 'deg' : 'px'}`]));
   const duration = Math.max(1, state.durationMs), remaining = Math.max(0, Math.min(duration, state.remainingMs));
   const time = timeLabel(remaining).padStart(5, '0');
-  return <aside className={`work-widget is-${pose}${native ? ' is-native' : ''}${motion.reduced ? ' is-reduced' : ''}${drag.dragging ? ' is-dragging' : ''}`} aria-label={t("姿勢ウィジェット")} style={{ ...variables, ...drag.style } as CSSProperties}>
+  return <aside inert={exiting} className={`work-widget is-${pose}${native ? ' is-native' : ''}${motion.reduced ? ' is-reduced' : ''}${drag.dragging ? ' is-dragging' : ''}`} aria-label={t("姿勢ウィジェット")} style={{ ...variables, ...drag.style } as CSSProperties}>
     <div className="work-widget-character" tabIndex={0} role="button"
       aria-label={native ? t("メイン画面を開く") : `${t("メイン画面を開く")}。${t("ウィジェットを移動。ドラッグまたは矢印キー、Shiftで大きく移動")}`}
       {...drag.handlers} onClick={event => { if (event.detail === 0) onAction('open'); }}>
-      <div className="work-widget-character-shadow"><div className="work-widget-mask"><div className="work-widget-shake"><WidgetPetRig pose={pose} characterId={state.characterId} scene={state.scene} /></div></div></div>
+      <div className="work-widget-character-shadow"><div className="work-widget-mask"><div className="work-widget-shake"><WidgetPetRig pose={pose} characterId={state.characterId} scene={state.scene} presence={exiting ? 'exiting' : 'visible'} onExited={onExited} /></div></div></div>
       {state.feedbackVersion === 1 ? <WidgetSpeech onDisplayText={setDisplayedText} geometry={geometry} bad={pose === 'bad'} event={state.speech ?? null} reduced={motion.reduced} /> : <div className="work-widget-speech"><span key={message}>{message}</span></div>}
     </div>
     <div className="work-widget-bar" onClick={event => { if (!(event.target as Element).closest('button')) onAction('open'); }}>

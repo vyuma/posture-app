@@ -58,7 +58,7 @@ function commonBody() {
 }
 
 const pivots = {
-  body: [350, 565], horn: [205, 104], 'ear-left': [173, 111], 'ear-right': [260, 95],
+  body: [360, 949], horn: [205, 104], 'ear-left': [173, 111], 'ear-right': [260, 95],
   curls: [219, 99], 'curl-tip': [262, 83], headphones: [221, 152], hat: [228, 91], calyx: [225, 89],
   'braid-left': [156, 88], 'braid-right': [339, 86], 'leaf-left': [220, 53], 'leaf-right': [221, 53],
   crown: [227, 95], forelock: [202, 98], 'last-star': [384, 375], fin: [471, 642],
@@ -151,10 +151,10 @@ function waterStem(path) {
   return { ...path, v: points, i: handles, o: handles };
 }
 
-function ripplePath(path, strength) {
+function ripplePath(path, strength, phase) {
   const wave = y => {
     const t = Math.max(0, Math.min(1, (y - 200) / 670));
-    return strength * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t);
+    return strength * Math.sin(2 * Math.PI * (t - phase)) * Math.sin(Math.PI * t);
   };
   const round = n => Math.round(n * 10) / 10;
   const vertex = ([x, y]) => [round(x + wave(y)), round(y)];
@@ -166,7 +166,7 @@ function shapeGroup(items) {
   return { ty: 'gr', it: [...items, { ty: 'tr', a: still([0, 0]), p: still([0, 0]), s: still([100, 100]), r: still(0), o: still(100) }] };
 }
 
-export function portraitWidgetRig(id, track) {
+export function portraitWidgetRig(id, track, endFrame) {
   const cues = acting[id], palette = inks[id];
   if (!cues || !palette) throw new Error(`Unknown portrait widget character: ${id}`);
   const colors = [...palette, 'ffffff', '505050'];
@@ -184,7 +184,7 @@ export function portraitWidgetRig(id, track) {
   function layer(name, shapes, pivot = [0, 0], followsHead = false) {
     const [x, y] = pivot;
     const ls = {
-      ind: layers.length + 1, nm: name, ty: shapes ? 4 : 3, sr: 1, ip: 0, op: 751, st: 0, ao: 0, ddd: 0,
+      ind: layers.length + 1, nm: name, ty: shapes ? 4 : 3, sr: 1, ip: 0, op: endFrame, st: 0, ao: 0, ddd: 0,
       ks: { a: still([x, y, 0]), p: motion([0, 0], name + '.p', ([dx, dy]) => [x + dx, y + dy, 0],
           followsHead ? { rest: restHeadOffset } : {}),
         s: motion([100, 100], name + '.s', ([sx, sy]) => [sx, sy, 100]), r: motion(0, name + '.r'), o: motion(100, name + '.o') },
@@ -193,7 +193,15 @@ export function portraitWidgetRig(id, track) {
     layers.push(ls);
     return ls;
   }
-  layer('body', null, pivots.body);
+  // Rotate about the point where the stem enters the timer. Preserve the
+  // authored head travel by shortening the angles for the longer lever.
+  const body = layer('body', null, pivots.body);
+  const [baseX, baseY] = pivots.body;
+  const lever = baseY - 168;
+  const angleRatio = (565 - 168) / lever;
+  body.ks.r = motion(0, 'body.r', angle => angle * angleRatio);
+  body.ks.p = motion([0, 0], 'body.p', ([, dy]) => [baseX, baseY + dy, 0]);
+
   const parts = portraitParts(id, source, colors);
   function paint({ name, paths, hex }) {
     const shapes = filled(paths, hex);
@@ -205,7 +213,7 @@ export function portraitWidgetRig(id, track) {
         const poses = { rest };
         if (wave) {
           for (const scene of ['daily', 'doze']) {
-            poses[scene] = cues[scene].wave.map(([time, strength]) => [time, ripplePath(upright, strength)]);
+            poses[scene] = cues[scene].wave.map(([time, strength]) => [time, ripplePath(upright, strength, id === 'nami-anago' ? (scene === 'daily' ? time : -time) : 0)]);
           }
         }
         shape.ks = track(upright, poses);
@@ -222,7 +230,7 @@ export function portraitWidgetRig(id, track) {
     const openness = convert => motion(100, eye, convert, {
       rest: 0, paused: 0, doze: cues.doze.eye ?? drowsyEyes, daily: cues.daily.eye,
     });
-    const stroke = { ty: 'st', c: still(color('ffffff')), o: still(100), w: still(8.2), lc: 2, lj: 2 };
+    const stroke = { ty: 'st', c: still(color(id === 'oto-anago' ? '626773' : 'ffffff')), o: still(100), w: still(8.2), lc: 2, lj: 2 };
     const eyelid = layer(eye + ' closed', [
       { ty: 'sh', ks: still({ c: false, v: [[cx - 17, cy - 3], [cx + 17, cy - 3]],
         i: [[0, 0], [-8, 12]], o: [[8, 12], [0, 0]] }) }, stroke,
@@ -237,6 +245,12 @@ export function portraitWidgetRig(id, track) {
     open.ks.s = openness(value => [100, value, 100]);
   }
   for (const part of parts.filter(p => p.name !== 'markings' && p.name !== 'fin')) paint(part);
+  const lean = motion([0, 0], 'body.p', ([dx]) => Math.atan2(dx, lever) * 180 / Math.PI);
+  if (lean.a) {
+    const pivot = layer('Lean from timer', null, pivots.body);
+    pivot.ks.r = lean;
+    body.parent = pivot.ind;
+  }
   const names = new Set(layers.map(l => l.nm));
   for (const cue of [...Object.keys(cues.doze), ...Object.keys(cues.daily)]) {
     if (cue.includes('.') && !names.has(cue.split('.')[0])) throw new Error(`${id} has no artwork for ${cue}`);

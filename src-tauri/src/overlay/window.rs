@@ -64,6 +64,16 @@ pub fn set_work_widget(app: &AppHandle, visible: bool, bad: bool, speech_width: 
         if visible { window.show() } else { window.hide() }.map_err(|e| e.to_string())
     }
 }
+pub fn hide_work_widget(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    { super::native_macos::set_visible(app, false) }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(window) = app.get_webview_window(OVERLAY_LABEL) { window.hide().map_err(|e| e.to_string())?; }
+        Ok(())
+    }
+}
+
 pub(super) const OVERLAY_MARGIN_X: i32 = 22;
 #[cfg(not(target_os = "macos"))]
 const OVERLAY_MARGIN_Y: i32 = 0;
