@@ -152,4 +152,3 @@ export function chooseReward(cards: Card[], catalogIds: string[], random = Math.
   return remaining.length ? remaining[Math.min(remaining.length - 1, Math.floor(Math.max(0, random()) * remaining.length))] : null;
 }
 export const timeLabel = (ms: number) => `${Math.floor(Math.max(0, Math.ceil(ms / 1000)) / 60)}:${String(Math.max(0, Math.ceil(ms / 1000)) % 60).padStart(2, '0')}`;
-export const minutesLabel = (ms: number) => `${Math.floor(ms / 60_000)}分`;
