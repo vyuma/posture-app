@@ -14,17 +14,17 @@ import { LegalPageView } from "../src/features/legal/LegalContent";
 
 const normalizedPath = window.location.pathname.replace(/\/+$/, "") || "/";
 const isDeveloperLogin = normalizedPath === "/dev/login";
-const isAnagoMotionPreview =
-  normalizedPath === "/dev/anago";
-const AnagoMotionPreview =
-  isAnagoMotionPreview
-    ? React.lazy(() => import("../src/features/overlay/AnagoMotionPreview"))
-    : null;
-
-const isModelLab = normalizedPath === "/dev/model";
-const ModelLab = isModelLab
-  ? React.lazy(() => import("../src/features/posture/ModelLab"))
-  : null;
+function previewForPath(pathname: string) {
+  switch (pathname) {
+    case "/dev/model":
+      return React.lazy(() => import("../src/features/posture/ModelLab"));
+    case "/dev/anago":
+      return React.lazy(() => import("../src/features/overlay/AnagoMotionPreview"));
+    default:
+      return null;
+  }
+}
+const DeveloperPreview = previewForPath(normalizedPath);
 
 const WorkPreview = import.meta.env.DEV ? React.lazy(() => import("../src/features/work/WorkPreview")) : null;
 const TimelapsePreview = import.meta.env.DEV ? React.lazy(() => import("../src/features/timelapse/TimelapsePreview")) : null;
@@ -43,7 +43,7 @@ function RootRoute() {
     return <DeveloperLoginPage />;
   }
 
-  if (ModelLab) {
+  if (DeveloperPreview) {
     if (status === "checking") {
       return null;
     }
@@ -54,27 +54,10 @@ function RootRoute() {
 
     return (
       <React.Suspense fallback={null}>
-        <ModelLab />
+        <DeveloperPreview />
       </React.Suspense>
     );
   }
-
-  if (AnagoMotionPreview) {
-    if (status === "checking") {
-      return null;
-    }
-    if (!enabled) {
-      window.location.replace("/dev/login");
-      return null;
-    }
-
-    return (
-      <React.Suspense fallback={null}>
-        <AnagoMotionPreview />
-      </React.Suspense>
-    );
-  }
-
 
   if (normalizedPath === "/") {
     return <LandingPage />;
