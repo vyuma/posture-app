@@ -1,4 +1,5 @@
 import { toBlob } from "html-to-image";
+import { blobToDataUrl } from "./blobToDataUrl";
 
 import { deliverResultImage, type ShareResultAction, type ShareResultOutcome } from "./resultImageDelivery";
 export type { ShareResultAction, ShareResultOutcome } from "./resultImageDelivery";
@@ -46,21 +47,6 @@ async function waitForImageDecode(img: HTMLImageElement): Promise<void> {
     };
     img.addEventListener("load", onLoad, { once: true });
     img.addEventListener("error", onError, { once: true });
-  });
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        resolve(reader.result);
-      } else {
-        reject(new Error("readAsDataURL failed"));
-      }
-    };
-    reader.onerror = () => reject(reader.error ?? new Error("read error"));
-    reader.readAsDataURL(blob);
   });
 }
 
