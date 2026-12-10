@@ -1,55 +1,45 @@
 import { expect, mock, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
-import { act } from "react";
-import ReactDOM from "react-dom/client";
+import { renderToReadableStream } from "react-dom/server";
+import * as developerAccess from "../src/features/developer/DeveloperAccessContext";
+import { developerPreviewForPath } from "../web/developerPreview";
 
-const browser = new Window({ url: "https://example.test" });
-Object.assign(globalThis, {
-  window: browser, document: browser.document, navigator: browser.navigator,
-  IS_REACT_ACT_ENVIRONMENT: true,
-});
-
-mock.module("../src/features/landing/LandingPage", () => ({ LandingPage: () => <main>Home</main> }));
-
-mock.module("../src/features/work/WorkApp", () => ({ default: () => <main>App</main> }));
-mock.module("../src/features/posture/ModelLab", () => ({ default: () => <main>ModelLab</main> }));
-mock.module("../src/features/overlay/AnagoMotionPreview", () => ({ default: () => <main>AnagoMotionPreview</main> }));
-
-for (const [pathname, page] of [["/dev/model", "ModelLab"], ["/dev/anago", "AnagoMotionPreview"]]) {
-  for (const allowed of [false, true]) {
-    test(`${pathname} waits for access, then ${allowed ? "shows the matching preview" : "replaces the URL with the developer login"}`, async () => {
-      browser.happyDOM.setURL(`https://example.test${pathname}`);
-      document.body.innerHTML = '<div id="root"></div>';
-      const host = document.getElementById("root")!;
-      const replace = spyOn(browser.location, "replace").mockImplementation(() => {});
-      const mount = spyOn(ReactDOM, "createRoot");
-      const session = Promise.withResolvers<boolean>();
-      const request = spyOn(globalThis, "fetch").mockImplementation(async () =>
-        Response.json({ authenticated: await session.promise })
-      );
+for (const [path, heading] of [
+  ["/dev/model", "姿勢モデル 特徴量抽出ラボ"],
+  ["/dev/anago", "アナゴの小さなリアクション"],
+]) {
+  for (const [status, enabled, outcome] of [
+    ["checking", true, "wait"],
+    ["anonymous", false, "redirect"],
+    ["authenticated", true, "render"],
+    ["anonymous", true, "render"], // Debug builds may grant access without a session.
+  ] as const) {
+    test(`${path} with ${status} session and developer access ${enabled ? "enabled" : "disabled"}`, async () => {
+      const access = spyOn(developerAccess, "useDeveloperAccess").mockReturnValue({
+        enabled, status, canLogout: false,
+        refresh: async () => false, logout: async () => {},
+      });
+      const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+      const replace = mock(() => {});
+      Object.defineProperty(globalThis, "window", { configurable: true, value: { location: { replace } } });
       try {
-        // Each page load re-evaluates the entry point, which reads location at startup.
-        await act(async () => { await import(`../web/main.tsx?case=${page}-${allowed}`); });
-        expect(request).toHaveBeenCalled();
-        expect(request.mock.calls[0][0]).toBe("/api/dev-session");
-        expect(host.innerHTML).toBe("");
-        expect(replace).not.toHaveBeenCalled();
-
-        await act(async () => { session.resolve(allowed); });
-        if (allowed) {
-          expect(host.textContent).toBe(page);
-          expect(replace).not.toHaveBeenCalled();
-        } else {
-          expect(host.innerHTML).toBe("");
-          expect(replace).toHaveBeenCalledWith("/dev/login");
-        }
+        // Render the real lazy page without starting camera or animation effects.
+        const stream = await renderToReadableStream(developerPreviewForPath(path));
+        await stream.allReady;
+        const html = await new Response(stream).text();
+        if (outcome === "render") expect(html).toContain(`<h1>${heading}</h1>`);
+        else expect(html).toBe("");
+        if (outcome === "redirect") expect(replace.mock.calls).toEqual([["/dev/login"]]);
+        else expect(replace).not.toHaveBeenCalled();
       } finally {
-        const root = mount.mock.results[0]?.value;
-        if (root) await act(() => root.unmount());
-        mount.mockRestore();
-        replace.mockRestore();
-        request.mockRestore();
+        access.mockRestore();
+        if (original) Object.defineProperty(globalThis, "window", original);
+        else Reflect.deleteProperty(globalThis, "window");
       }
     });
   }
 }
+
+test("the developer login and app routes fall through to the web router", () => {
+  expect(developerPreviewForPath("/dev/login")).toBeNull();
+  expect(developerPreviewForPath("/app")).toBeNull();
+});
