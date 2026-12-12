@@ -26,6 +26,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test:updates
       - run: bun run test:overlay-position
+      - run: bun test scripts/native-clipboard.test.ts scripts/blob-to-data-url.test.ts
       - run: bun test scripts/head-tilt-posture.test.ts scripts/landmark-loss.test.ts scripts/work-session.test.ts
       - run: bun run build
       - if: runner.os == 'macOS'
@@ -42,6 +43,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/package-windows-store.ps1", [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - if: runner.os == 'macOS'
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features mac-app-store
       - if: runner.os == 'Windows'

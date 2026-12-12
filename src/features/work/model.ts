@@ -29,6 +29,7 @@ export type Sample = { sequence: number; focusMs: number; elapsedMs: number; cal
 export type EventKind = 'start' | 'rest' | 'focus' | 'pause' | 'resume' | 'recalibrate' | 'calibrated' | 'calibration_cancelled' | 'tracking_lost' | 'tracking_restored' | 'finish';
 export type SessionEvent = { kind: EventKind; focusMs: number; elapsedMs: number; segment: number };
 export type Session = {
+  checkpointAt?: string;
   feedbackVersion?: 2 | 3;
   analysis?: AnalysisTicket;
   provenance?: Provenance;
@@ -41,7 +42,7 @@ export type Session = {
   lastTickMs: number | null; wasPaused: boolean; lastSampleFocusMs: number; tracking: boolean | null;
 };
 export type Card = { characterId: string; measurementId: string; acquiredAt: string; generation: number };
-export type Collection = { revision: number; generation: number; cards: Card[]; selectedId: string | null; timer: TimerSettings | null; migrated: boolean; nextRewardId?: string | null };
+export type Collection = { revision: number; generation: number; cards: Card[]; selectedId: string | null; timer: TimerSettings | null; migrated: boolean; nextRewardId?: string | null; timelapseResetGeneration?: number };
 export const EMPTY_COLLECTION: Collection = { revision: 0, generation: 0, cards: [], selectedId: null, timer: null, migrated: false };
 export type Reading = { valid: boolean; good: boolean; deviation: number; feedback?: RecordedFeedback };
 export const NO_READING: Reading = { valid: false, good: false, deviation: 0 };
@@ -65,6 +66,13 @@ export function createSession(id: string, settings: TimerSettings, generation: n
     samples: [], events: [{ kind: 'start', focusMs: 0, elapsedMs: 0, segment: 0 }], segment: 0,
     acquiredCharacterId: null, rewardQualified: false, lastTickMs: null, wasPaused: false, lastSampleFocusMs: -1000, tracking: null };
 }
+/** Capture wall time with the session values, before a queued disk write. */
+export function captureCheckpoint(session: Session, now = Date.now()): Session {
+  const checkpoint = structuredClone(session);
+  checkpoint.checkpointAt = new Date(now).toISOString();
+  return checkpoint;
+}
+
 function event(session: Session, kind: EventKind) {
   session.segment += 1;
   session.events.push({ kind, focusMs: session.focusMs, elapsedMs: session.elapsedMs, segment: session.segment });
@@ -152,4 +160,3 @@ export function chooseReward(cards: Card[], catalogIds: string[], random = Math.
   return remaining.length ? remaining[Math.min(remaining.length - 1, Math.floor(Math.max(0, random()) * remaining.length))] : null;
 }
 export const timeLabel = (ms: number) => `${Math.floor(Math.max(0, Math.ceil(ms / 1000)) / 60)}:${String(Math.max(0, Math.ceil(ms / 1000)) % 60).padStart(2, '0')}`;
-export const minutesLabel = (ms: number) => `${Math.floor(ms / 60_000)}分`;

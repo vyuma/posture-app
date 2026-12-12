@@ -1555,6 +1555,10 @@
     "ko": "저장하지 못했어요. 다시 시도해 주세요.",
     "en": "Couldn't save. Please try again."
   },
+  "コレクションは初期化されました。以前のタイムラプスの削除を再試行してください。": {
+    "ko": "컬렉션이 초기화되었습니다. 이전 타임랩스 삭제를 다시 시도해 주세요.",
+    "en": "Your collection has been reset. Retry deleting the previous timelapses."
+  },
   "タイムラプスの保存状態を確認できませんでした。姿勢測定は利用できます。": {
     "ko": "타임랩스 저장 상태를 확인하지 못했어요. 자세 측정은 사용할 수 있습니다.",
     "en": "Couldn't check the timelapse files. Posture tracking is still available."

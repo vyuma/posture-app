@@ -1,3 +1,4 @@
+import { mediaFileName } from "./mediaGeneration";
 import { ASSET_VERSION, petEvent, type Clip, type PetEvent } from './model';
 import type { Session } from '../work/model';
 import type { WidgetState } from '../work/Widget';
@@ -52,7 +53,7 @@ export class TimelapseRecorder {
       const mime = recordingMime();
       const actual = this.track.getSettings();
       const epoch = await this.store.epoch();
-      const file = `${session.id}.${mime.includes('mp4') ? 'mp4' : 'webm'}`;
+      const file = mediaFileName(session.id, session.generation, mime.includes('mp4') ? 'mp4' : 'webm');
       this.clip = { id: session.id, sessionId: session.id, generation: session.generation, epoch, state: 'recording', mime, file,
         width: actual.width ?? 1280, height: actual.height ?? 720, duration: 0, bytes: 0, createdAt: new Date().toISOString(), events: [], assetVersion: ASSET_VERSION };
       this.writer = await this.store.writer(file, epoch);

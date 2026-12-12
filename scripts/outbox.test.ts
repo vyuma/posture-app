@@ -9,11 +9,14 @@ Object.defineProperty(globalThis,'navigator',{value:{onLine:true,userAgent:'test
 const consent={version:CONSENT_VERSION,generation:1,active:true,grantedAt:new Date().toISOString()};
 class AccountError extends Error {constructor(message:string,public status:number){super(message);}}
 let fault:'expired'|'ack-lost'|'deleted'|null=null,remoteComplete=false;
+let remoteOwner = 'alice';
 const requests:{path:string;owner?:string}[]=[];
+let onRequest: ((path: string) => Promise<void>) | undefined;
 mock.module('../src/features/accounts/api',()=>({AccountError,accountRequest:async(path:string,_method:string,_body:unknown,owner?:string)=>{
   requests.push({path,owner});
+  await onRequest?.(path);
   if(fault==='expired')throw new AccountError('Login expired',401);
-  if(path==='/api/me')return {user:{id:'alice'},consent};
+  if(path==='/api/me')return {user:{id:remoteOwner},consent};
   if(fault==='deleted')throw new AccountError('Deleted receipt',410);
   if(path.endsWith('/complete?generation=1')){remoteComplete=true;if(fault==='ack-lost')throw new AccountError('Response lost',503);}
   return {complete:remoteComplete};
@@ -59,3 +62,53 @@ test('a crash during a selected guest import is repaired before sending',async()
   expect((await target.session(selected.id))?.analysis?.status).toBe('sent');
   const guest=new WorkRepository(await openBrowserDriver('source-guest'),false,'guest');expect(await guest.session(selected.id)).toBeNull();
 });
+
+for (const [change, after] of [
+  ['withdrawal', 'summary'],
+  ['logout', 'first chunk'],
+  ['renewed consent', 'last chunk'],
+] as const) {
+  test(`an upload stops at the next request after ${change} during its ${after}`, async () => {
+    const owner = 'multipart-owner';
+    const id = `pending-${change.replaceAll(' ', '-')}`;
+    const space = `space-${id}`;
+    const state = await updateAccounts(s => {
+      s.ownerId = owner;
+      s.profiles[owner] = { space, consent: { ...consent } };
+    });
+    const repo = new WorkRepository(await openBrowserDriver(space), false, owner);
+    await repo.initialize();
+    const session = createSession(id, { focusMinutes: 6, restMinutes: 0, cycles: 1 }, 0, { stats: {}, headWidthRatio: 1 } as Baseline);
+    const reading = { valid: true, good: true, deviation: 0 };
+    for (let second = 0; second <= 301; second++) advanceSession(session, second * 1_000, reading);
+    finishSession(session);
+    session.analysis = makeTicket(state, 'automatic');
+    await repo.checkpoint(session);
+
+    const paths = ['/api/measurements', `/api/measurements/${id}/0?generation=1`, `/api/measurements/${id}/1?generation=1`];
+    const stopAfter = after === 'summary' ? 0 : after === 'first chunk' ? 1 : 2;
+    const start = requests.length;
+    fault = null;
+    remoteComplete = false;
+    remoteOwner = owner;
+    onRequest = async path => {
+      if (path !== paths[stopAfter]) return;
+      await updateAccounts(s => {
+        if (change === 'logout') s.ownerId = 'guest';
+        else if (change === 'withdrawal') {
+          s.profiles[owner].consent!.active = false;
+          s.profiles[owner].pendingStop = true;
+        } else s.profiles[owner].consent!.generation++;
+      });
+    };
+    try {
+      await flushOutbox(repo, owner);
+      expect(requests.slice(start).map(r => r.path)).toEqual(['/api/me', ...paths.slice(0, stopAfter + 1)]);
+      expect((await repo.session(id))?.analysis?.status).toBe('pending');
+      expect(remoteComplete).toBe(false);
+    } finally {
+      onRequest = undefined;
+      remoteOwner = 'alice';
+    }
+  });
+}

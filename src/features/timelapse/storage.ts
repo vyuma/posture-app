@@ -1,3 +1,4 @@
+import { mediaGeneration } from "./mediaGeneration";
 import type { Clip } from './model';
 export type MediaWriter = { write(data: Uint8Array, position?: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 export type MediaFile = { url: string; blob?: Blob; release(): void };
@@ -20,6 +21,7 @@ export interface TimelapseStore {
   media(name: string): Promise<MediaFile>;
   remove(name: string): Promise<void>;
   clear(): Promise<void>;
+  clearBefore(generation: number): Promise<void>;
   recover(): Promise<void>;
   prepareShare?(name: string, mime: string): Promise<PreparedShare | null>;
   deliver(name: string, mime: string, share: boolean): Promise<string>;
@@ -32,9 +34,15 @@ const browserStores = new Map<string, Promise<TimelapseStore>>();
 export function openBrowserTimelapse(namespace = 'piiin-timelapse'): Promise<TimelapseStore> {
   if (browserStores.has(namespace)) return browserStores.get(namespace)!;
   const opening = (async () => {
-    const writers = new Set<MediaWriter>();
+    const writers = new Map<MediaWriter, string>();
+    function abortWritersBefore(generation: number) {
+      return Promise.all([...writers].filter(([, name]) => mediaGeneration(name) < generation).map(([writer]) => writer.abort()));
+    }
     const channel = new BroadcastChannel(namespace);
-    channel.onmessage = () => { for (const writer of writers) void writer.abort().catch(() => {}); };
+    channel.onmessage = ({ data }) => {
+      if (data === 'clear') void abortWritersBefore(Infinity).catch(() => {});
+      else if (typeof data?.clearBefore === 'number') void abortWritersBefore(data.clearBefore).catch(() => {});
+    };
     const request = indexedDB.open(`${namespace}-v1`, 1);
     request.onupgradeneeded = () => { request.result.createObjectStore('clips', { keyPath: 'id' }); request.result.createObjectStore('meta'); };
     const db = await req(request); db.onversionchange = () => db.close();
@@ -43,16 +51,22 @@ export function openBrowserTimelapse(namespace = 'piiin-timelapse'): Promise<Tim
       return (await navigator.storage.getDirectory()).getDirectoryHandle(namespace, { create: true });
     }
     const epoch = async () => (await req(db.transaction('meta').objectStore('meta').get('epoch')) as number | undefined) ?? 0;
+    async function writerCurrent(name: string, expectedEpoch: number) {
+      const meta = db.transaction('meta').objectStore('meta');
+      const [current, cutoff] = await Promise.all([req(meta.get('epoch')), req(meta.get('clearBefore'))]);
+      return expectedEpoch === (current ?? 0) && mediaGeneration(name) >= (cutoff ?? 0);
+    }
     const downloads = new Set<string>();
     const store: TimelapseStore = {
       epoch,
       async get(id) { return (await req(db.transaction('clips').objectStore('clips').get(id))) ?? null; },
-      async put(clip) { const tx = db.transaction(['clips', 'meta'], 'readwrite'); const finish = done(tx); const current = (await req(tx.objectStore('meta').get('epoch'))) ?? 0;
-        if (clip.epoch !== current) { await finish; throw new Error('コレクション初期化後の動画は保存できません'); }
+      async put(clip) { const tx = db.transaction(['clips', 'meta'], 'readwrite'); const finish = done(tx); const meta = tx.objectStore('meta');
+        const [current, cutoff] = await Promise.all([req(meta.get('epoch')), req(meta.get('clearBefore'))]);
+        if (clip.epoch !== (current ?? 0) || (clip.generation ?? 0) < (cutoff ?? 0)) { await finish; throw new Error('コレクション初期化後の動画は保存できません'); }
         tx.objectStore('clips').put(clip); await finish;
       },
-      async writer(name, generation) {
-        if (generation !== await epoch()) throw new Error('動画の保存は取り消されました');
+      async writer(name, expectedEpoch) {
+        if (!(await writerCurrent(name, expectedEpoch))) throw new Error('動画の保存は取り消されました');
         await directory();
         const worker = new Worker(new URL('./file.worker.ts', import.meta.url), { type: 'module' });
         let sequence = 0, position = 0, closed = false, closing: Promise<void> | undefined;
@@ -63,13 +77,13 @@ export function openBrowserTimelapse(namespace = 'piiin-timelapse'): Promise<Tim
         function close() { closed = true; return closing ??= send({ type: 'close' }).finally(() => { writers.delete(writer); worker.terminate(); }); }
         const writer: MediaWriter = { async write(data, at = position) {
           if (closed) throw new Error('動画ファイルは閉じられています');
-          if (generation !== await epoch()) throw new Error('動画の保存は取り消されました');
+          if (!(await writerCurrent(name, expectedEpoch))) throw new Error('動画の保存は取り消されました');
           await send({ type: 'write', data, position: at }); position = at + data.length;
         }, close, abort: close };
-        writers.add(writer);
+        writers.set(writer, name);
         try {
           await send({ type: 'open', directory: namespace, name: safe(name) });
-          if (closed || generation !== await epoch()) { await close(); await store.remove(name); throw new Error('動画の保存は取り消されました'); }
+          if (closed || !(await writerCurrent(name, expectedEpoch))) { await close(); await store.remove(name); throw new Error('動画の保存は取り消されました'); }
         } catch (error) { writers.delete(writer); worker.terminate(); throw error; }
         return writer;
       },
@@ -79,7 +93,7 @@ export function openBrowserTimelapse(namespace = 'piiin-timelapse'): Promise<Tim
         const tx = db.transaction(['meta', 'clips'], 'readwrite'); const finish = done(tx); const meta = tx.objectStore('meta');
         meta.put(((await req(meta.get('epoch'))) ?? 0) + 1, 'epoch'); tx.objectStore('clips').clear(); await finish;
         channel.postMessage('clear');
-        await Promise.all([...writers].map(writer => writer.abort()));
+        await abortWritersBefore(Infinity);
         if (navigator.storage?.getDirectory) { const root = await navigator.storage.getDirectory();
           for (let attempt = 0; ; attempt++) { try { await root.removeEntry(namespace, { recursive: true }); break; } catch (error) {
             if (error instanceof DOMException && error.name === 'NotFoundError') break;
@@ -87,6 +101,31 @@ export function openBrowserTimelapse(namespace = 'piiin-timelapse'): Promise<Tim
             await new Promise(resolve => setTimeout(resolve, 200));
           } }
         }
+      },
+      async clearBefore(generation) {
+        const tx = db.transaction(['meta', 'clips'], 'readwrite');
+        const finish = done(tx);
+        const meta = tx.objectStore('meta');
+        const [cutoff, cleaned] = await Promise.all([req(meta.get('clearBefore')), req(meta.get('cleanedBefore'))]);
+        if ((cleaned ?? 0) >= generation) { await finish; return; }
+        meta.put(Math.max(cutoff ?? 0, generation), 'clearBefore');
+        const clips = tx.objectStore('clips');
+        for (const clip of await req<Clip[]>(clips.getAll())) {
+          if ((clip.generation ?? 0) < generation) clips.delete(clip.id);
+        }
+        await finish;
+        channel.postMessage({ clearBefore: generation });
+        await abortWritersBefore(generation);
+        if (!navigator.storage?.getDirectory) return;
+        const dir = await directory();
+        for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
+          if (mediaGeneration(name) < generation) await store.remove(name);
+        }
+        const saved = db.transaction('meta', 'readwrite');
+        const committed = done(saved);
+        const progress = saved.objectStore('meta');
+        progress.put(Math.max((await req(progress.get('cleanedBefore'))) ?? 0, generation), 'cleanedBefore');
+        await committed;
       },
       async recover() {
         const clips = await req<Clip[]>(db.transaction('clips').objectStore('clips').getAll());

@@ -128,3 +128,18 @@ test('closing a preview removes its temporary file while an active download keep
     expect(removed).toEqual(['export-preview.mp4']);
   } finally { restore.reverse().forEach(fn => fn()); }
 });
+
+test('media chunks preserve offsets across a split and a later header rewrite', async () => {
+  const { MEDIA_CHUNK_BYTES, writeMediaChunk } = await import('../src/features/timelapse/writeMediaChunk');
+  const writes: number[][] = [];
+  const writer = {
+    async write(data: Uint8Array, position = 0) { writes.push([position, data.length, data[0]]); },
+    async close() {}, async abort() {},
+  };
+  const bytes = new Uint8Array(MEDIA_CHUNK_BYTES + 1);
+  bytes[0] = 7; bytes[MEDIA_CHUNK_BYTES] = 9;
+  await writeMediaChunk(writer, { data: bytes, position: 12 });
+  await writeMediaChunk(writer, { data: Uint8Array.of(3), position: 0 });
+  await writeMediaChunk(writer, { data: new Uint8Array(0), position: 0 });
+  expect(writes).toEqual([[12, MEDIA_CHUNK_BYTES, 7], [12 + MEDIA_CHUNK_BYTES, 1, 9], [0, 1, 3]]);
+});

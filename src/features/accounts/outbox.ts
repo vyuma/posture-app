@@ -18,13 +18,28 @@ export function makeTicket(state:LocalAccounts,mode:'automatic'|'manual'):Analys
   if(state.ownerId==='guest'||profile.pendingStop||!consent?.active||consent.version!==CONSENT_VERSION) return;
   return {ownerId:state.ownerId,...provenance(state),consent:structuredClone(consent),mode,status:'pending'};
 }
+
+class UploadPaused extends Error {}
+
+async function postMeasurement<T>(ticket: AnalysisTicket, path: string, body: unknown): Promise<T> {
+  // A record spans multiple requests. The owner or consent can change between them.
+  const state = await readAccounts();
+  const profile = state.profiles[ticket.ownerId];
+  const consent = profile?.consent;
+  if (state.ownerId !== ticket.ownerId || profile?.pendingStop || !consent?.active ||
+      consent.generation !== ticket.consent.generation || consent.version !== ticket.consent.version) {
+    throw new UploadPaused();
+  }
+  return accountRequest<T>(path, 'POST', body, ticket.ownerId);
+}
+
 export async function sendRecord(repo:WorkRepository,record:Session,ticket:AnalysisTicket) {
   const {summary,chunks}=measurementUpload(record,ticket);
-  const init=await accountRequest<{complete:boolean}>('/api/measurements','POST',summary,ticket.ownerId);
+  const init=await postMeasurement<{complete:boolean}>(ticket,'/api/measurements',summary);
   const base=`/api/measurements/${encodeURIComponent(record.id)}`;
   if(!init.complete) {
-    for(const chunk of chunks) await accountRequest(`${base}/${chunk.index}?generation=${ticket.consent.generation}`,'POST',chunk,ticket.ownerId);
-    await accountRequest(`${base}/complete?generation=${ticket.consent.generation}`,'POST',{},ticket.ownerId);
+    for(const chunk of chunks) await postMeasurement(ticket,`${base}/${chunk.index}?generation=${ticket.consent.generation}`,chunk);
+    await postMeasurement(ticket,`${base}/complete?generation=${ticket.consent.generation}`,{});
   }
   const sentAt=new Date().toISOString();
   await repo.setAnalysis(record.id,{...ticket,status:'sent',sentAt,error:undefined});
@@ -52,6 +67,7 @@ export function flushOutbox(repo:WorkRepository,ownerId:string) {
       }
       try { await sendRecord(repo,record,ticket); }
       catch(error) {
+        if (error instanceof UploadPaused) break;
         await repo.setAnalysis(record.id,{...ticket,status:error instanceof AccountError&&[400,409,410].includes(error.status)?'blocked':'pending',error:error instanceof Error?error.message:'送信待ち'});
         // Retain pending records on network/auth errors. No retry storm while offline.
         break;

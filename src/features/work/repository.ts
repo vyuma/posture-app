@@ -3,11 +3,14 @@ import type { AnalysisTicket } from '../accounts/types';
 import { normalizeCharacterId } from '../characters/characterIds';
 import { chooseReward, DEFAULT_TIMER, EMPTY_COLLECTION, normalizeTimer, type Card, type Collection, type Session, type TimerSettings } from './model';
 
+type ExpectedCardView = { owner: string; visibleIds: string[] };
+
 export interface WorkDriver {
   collection(): Promise<Collection | null>;
   session(id: string): Promise<Session | null>;
+  hiddenCardMeasurements(ids: string[], owner: string): Promise<string[]>;
   checkpoint(session: Session): Promise<void>;
-  compareAndSet(revision: number | null, collection: Collection, session?: Session): Promise<boolean>;
+  compareAndSet(revision: number | null, collection: Collection, session?: Session, view?: ExpectedCardView): Promise<boolean>;
   interrupted(): Promise<Session[]>;
   list?(): Promise<Session[]>;
   setAnalysis?(id: string, analysis: AnalysisTicket): Promise<void>;
@@ -16,8 +19,29 @@ const request = <T>(value: IDBRequest<T>) => new Promise<T>((resolve, reject) =>
 function transactionDone(tx: IDBTransaction) {
   return new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error ?? new Error('保存が中断されました')); });
 }
+// null includes orphan cards and unclaimed sessions. A malformed ownership ticket stays private.
+function cardOwner(session?: Session): string | null | false {
+  if (!session?.analysis) return null;
+  return typeof session.analysis.ownerId === 'string' ? session.analysis.ownerId : false;
+}
+
+async function hiddenCardIds(store: IDBObjectStore, ids: string[], owner: string) {
+  const hidden = await Promise.all(ids.map(async id => {
+    const saved = cardOwner(await request<Session | undefined>(store.get(id)));
+    return saved !== null && saved !== owner;
+  }));
+  return ids.filter((_, index) => hidden[index]);
+}
+async function cardVisibilityChanged(meta: IDBObjectStore, id: string) {
+  const current = await request<Collection | undefined>(meta.get('collection'));
+  if (current?.cards.some(card => card.measurementId === id)) {
+    meta.put({ ...current, revision: current.revision + 1 }, 'collection');
+  }
+}
+
 export async function openBrowserDriver(space = 'legacy'): Promise<WorkDriver> {
-  const opening = indexedDB.open(scopedDatabase('piiin-work-v1', space), 1);
+  // Reuse the existing version. A new database defaults to v1, just like older tabs.
+  const opening = indexedDB.open(scopedDatabase('piiin-work-v1', space));
   opening.onupgradeneeded = () => {
     const db = opening.result;
     db.createObjectStore('meta');
@@ -26,25 +50,55 @@ export async function openBrowserDriver(space = 'legacy'): Promise<WorkDriver> {
   const db = await request(opening);
   db.onversionchange = () => db.close();
   return {
+    hiddenCardMeasurements(ids, owner) {
+      return hiddenCardIds(db.transaction('sessions').objectStore('sessions'), ids, owner);
+    },
     async list() { return request<Session[]>(db.transaction('sessions').objectStore('sessions').getAll()); },
     async setAnalysis(id, analysis) {
-      const tx = db.transaction('sessions', 'readwrite'); const done = transactionDone(tx); const store = tx.objectStore('sessions');
+      const tx = db.transaction(['sessions', 'meta'], 'readwrite');
+      const done = transactionDone(tx);
+      const store = tx.objectStore('sessions');
       const value = await request<Session | undefined>(store.get(id));
       if (!value) { tx.abort(); await done; return; }
-      store.put({ ...value, analysis }); await done;
+      const previousOwner = cardOwner(value);
+      if (previousOwner !== null && previousOwner !== analysis.ownerId) {
+        await done;
+        throw new Error('他のアカウントの記録は変更できません。');
+      }
+      if (previousOwner !== analysis.ownerId) {
+        await cardVisibilityChanged(tx.objectStore('meta'), id);
+      }
+      store.put({ ...value, analysis });
+      await done;
     },
     async collection() { return await request(db.transaction('meta').objectStore('meta').get('collection')) ?? null; },
     async session(id) { return await request(db.transaction('sessions').objectStore('sessions').get(id)) ?? null; },
     async checkpoint(session) {
-      const tx = db.transaction('sessions', 'readwrite'); const done = transactionDone(tx); const store = tx.objectStore('sessions');
+      const tx = db.transaction(['sessions', 'meta'], 'readwrite'); const done = transactionDone(tx); const store = tx.objectStore('sessions');
       const existing = await request<Session | undefined>(store.get(session.id));
-      if (!existing || !['completed', 'interrupted'].includes(existing.status)) store.put(session);
+      if (!existing || !['completed', 'interrupted'].includes(existing.status)) {
+        store.put(session);
+        if (cardOwner(existing) !== cardOwner(session)) {
+          await cardVisibilityChanged(tx.objectStore('meta'), session.id);
+        }
+      }
       await done;
     },
-    async compareAndSet(revision, collection, session) {
+    async compareAndSet(revision, collection, session, view) {
       const tx = db.transaction(['meta', 'sessions'], 'readwrite'); const done = transactionDone(tx);
       const meta = tx.objectStore('meta'); const current = await request<Collection | undefined>(meta.get('collection'));
       if ((current?.revision ?? null) !== revision) { await done; return false; }
+      if (view && current?.cards.length) {
+        // A v1 tab can claim a card without incrementing the collection revision.
+        const ids = current.cards.map(card => card.measurementId);
+        const hidden = new Set(await hiddenCardIds(tx.objectStore('sessions'), ids, view.owner));
+        const expected = new Set(view.visibleIds);
+        const visibilityChanged = ids.some(id => {
+          const currentlyVisible = !hidden.has(id);
+          return expected.has(id) !== currentlyVisible;
+        });
+        if (visibilityChanged) { await done; return false; }
+      }
       if (session) {
         const previous = await request<Session | undefined>(tx.objectStore('sessions').get(session.id));
         if (previous && ['completed', 'interrupted'].includes(previous.status)) { await done; return false; }
@@ -76,13 +130,35 @@ function legacySession(value: Record<string, unknown>, id: string): Session {
     legacyGoodRatio: typeof value.goodRatio === 'number' ? value.goodRatio : undefined,
     lastTickMs: null, wasPaused: false, lastSampleFocusMs: -1000, tracking: null };
 }
+function interruptedEnd(session: Session): string | null {
+  const start = Date.parse(session.startedAt);
+  if (session.checkpointAt) {
+    const checkpoint = Date.parse(session.checkpointAt);
+    if (Number.isFinite(checkpoint) && (!Number.isFinite(start) || checkpoint >= start)) {
+      return new Date(checkpoint).toISOString();
+    }
+  }
+  // Earlier records only have elapsed time since start, including pauses and rest.
+  if (!Number.isFinite(session.elapsedMs) || session.elapsedMs < 0) return null;
+  const estimate = new Date(start + session.elapsedMs);
+  return Number.isFinite(estimate.getTime()) ? estimate.toISOString() : null;
+}
+
 export class WorkRepository {
   constructor(private driver: WorkDriver, private migrateLegacy = true, private owner?: string) {}
   private visible(session: Session) { return !this.owner || !session.analysis || session.analysis.ownerId === this.owner; }
   private async visibleCollection(value: Collection) {
-    const cards=[];
-    for(const card of value.cards) { const session=await this.driver.session(card.measurementId);if(!session||this.visible(session))cards.push(card); }
-    return { ...value,cards,selectedId:cards.some(c=>c.characterId===value.selectedId)?value.selectedId:null };
+    const ids = value.cards.map(card => card.measurementId);
+    const hidden = this.owner && ids.length
+      ? new Set(await this.driver.hiddenCardMeasurements(ids, this.owner))
+      : new Set<string>();
+    const cards = hidden.size ? value.cards.filter(card => !hidden.has(card.measurementId)) : value.cards;
+    return { ...value, cards, selectedId: cards.some(card => card.characterId === value.selectedId) ? value.selectedId : null };
+  }
+  private async storedCollection() {
+    const value = await this.driver.collection();
+    if (!value) throw new Error('コレクションを読み込めません');
+    return value;
   }
   async initialize() {
     let collection = await this.driver.collection();
@@ -118,10 +194,15 @@ export class WorkRepository {
   }
   async recover() {
     const interrupted = await this.driver.interrupted();
-    for (const session of interrupted) await this.driver.checkpoint({ ...session, status: 'interrupted', endedAt: new Date().toISOString(), rewardQualified: false, lastTickMs: null });
+    for (const session of interrupted) {
+      await this.driver.checkpoint({
+        ...session, status: 'interrupted', endedAt: interruptedEnd(session),
+        rewardQualified: false, lastTickMs: null,
+      });
+    }
     return interrupted.length;
   }
-  async collection() { const value = await this.driver.collection(); if (!value) throw new Error('コレクションを読み込めません'); return this.visibleCollection(value); }
+  async collection() { return this.visibleCollection(await this.storedCollection()); }
   async list() { if (!this.driver.list) throw new Error('測定一覧を読み込めません'); return (await this.driver.list()).filter(s=>this.visible(s)); }
   async setAnalysis(id: string, analysis: AnalysisTicket) {
     if (!this.driver.setAnalysis) throw new Error('送信状態を保存できません');
@@ -130,10 +211,32 @@ export class WorkRepository {
   }
   async session(id: string) { const value=await this.driver.session(id);return value&&this.visible(value)?value:null; }
   checkpoint(session: Session) { return this.driver.checkpoint(structuredClone(session)); }
+  private async commitView(stored: Collection, visible: Collection, next: Collection, session?: Session) {
+    const view = this.owner && stored.cards.length
+      ? { owner: this.owner, visibleIds: visible.cards.map(card => card.measurementId) }
+      : undefined;
+    if (stored.cards === visible.cards && stored.selectedId === visible.selectedId) {
+      return this.driver.compareAndSet(stored.revision, next, session, view);
+    }
+    // In a mixed-owner legacy database, keep hidden cards in their original positions.
+    const before = new Set(visible.cards.map(card => card.measurementId));
+    const after = new Map(next.cards.map(card => [card.measurementId, card]));
+    const cards = stored.cards.flatMap(card => {
+      if (!before.has(card.measurementId)) return [card];
+      const updated = after.get(card.measurementId);
+      return updated ? [updated] : [];
+    });
+    cards.push(...next.cards.filter(card => !before.has(card.measurementId)));
+    const selectedId = next.selectedId === visible.selectedId ? stored.selectedId : next.selectedId;
+    return this.driver.compareAndSet(stored.revision, { ...next, cards, selectedId }, session, view);
+  }
   private async update(change: (value: Collection) => Collection) {
     for (let attempt = 0; attempt < 8; attempt++) {
-      const current = await this.collection(); const next = change(structuredClone(current)); next.revision = current.revision + 1;
-      if (await this.driver.compareAndSet(current.revision, next)) return next;
+      const stored = await this.storedCollection();
+      const current = await this.visibleCollection(stored);
+      const next = change(current);
+      next.revision = current.revision + 1;
+      if (await this.commitView(stored, current, next)) return next;
     }
     throw new Error('別の画面で更新されています。もう一度お試しください。');
   }
@@ -148,21 +251,29 @@ export class WorkRepository {
       return { ...value, nextRewardId: id };
     });
   }
-  reset() { return this.update(value => ({ ...value, generation: value.generation + 1, cards: [], selectedId: null, nextRewardId: null })); }
-  async finish(input: Session, catalogIds: string[], developerAuthenticated=false) {
+  reset() { return this.update(value => ({ ...value, generation: value.generation + 1, timelapseResetGeneration: value.generation + 1, cards: [], selectedId: null, nextRewardId: null })); }
+  async finish(input: Session, catalogIds: string[], developerAccess: boolean | (() => Promise<boolean>) = false) {
+    let authorized: boolean | undefined;
+    if (!this.visible(input)) throw new Error('他のアカウントの記録は変更できません。');
     for (let attempt = 0; attempt < 8; attempt++) {
-      const current = await this.collection(); const existing = await this.driver.session(input.id);
+      const stored = await this.storedCollection();
+      const current = await this.visibleCollection(stored);
+      const existing = await this.driver.session(input.id);
+      if (existing && !this.visible(existing)) throw new Error('他のアカウントの記録は変更できません。');
       if (existing && ['completed', 'interrupted'].includes(existing.status) && !existing.legacy) return { session: existing, collection: current };
       const session = structuredClone(input); const next = structuredClone(current); next.revision += 1;
       if (session.rewardQualified && session.generation === current.generation) {
-        const requested = developerAuthenticated ? current.nextRewardId : null;
+        if (current.nextRewardId && authorized === undefined) {
+          authorized = typeof developerAccess === 'function' ? await developerAccess() : developerAccess;
+        }
+        const requested = authorized ? current.nextRewardId : null;
         const available = requested && catalogIds.includes(requested) && !current.cards.some(card => card.characterId === requested);
         session.acquiredCharacterId = available ? requested : chooseReward(current.cards, catalogIds);
         // Consume the choice in the same commit as the reward, never on a failed save.
         next.nextRewardId = null;
         if (session.acquiredCharacterId) next.cards.push({ characterId: session.acquiredCharacterId, measurementId: session.id, acquiredAt: session.endedAt!, generation: current.generation });
       }
-      if (await this.driver.compareAndSet(current.revision, next, session)) return { session, collection: next };
+      if (await this.commitView(stored, current, next, session)) return { session, collection: next };
     }
     throw new Error('結果の保存に失敗しました。再試行してください。');
   }

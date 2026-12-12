@@ -1,3 +1,5 @@
+import { MEDIA_CHUNK_BYTES, writeMediaChunk } from "./writeMediaChunk";
+import { mediaFileName } from "./mediaGeneration";
 import type { Clip } from './model';
 import type { TimelapseStore } from './storage';
 
@@ -9,13 +11,13 @@ export async function finalizeRecording(store: TimelapseStore, clip: Clip): Prom
   try {
   const input = new bunny.Input({ source: media.blob ? new bunny.BlobSource(media.blob) : new bunny.UrlSource(media.url), formats: bunny.ALL_FORMATS });
   cleanup = () => input.dispose();
-  const file = `${clip.id}-ready.${clip.mime.includes('mp4') ? 'mp4' : 'webm'}`;
+  const file = mediaFileName(`${clip.id}-ready`, clip.generation, clip.mime.includes('mp4') ? 'mp4' : 'webm');
   const writer = await store.writer(file, clip.epoch);
   let bytes = 0;
   const output = new bunny.Output({ format: clip.mime.includes('mp4') ? new bunny.Mp4OutputFormat({ fastStart: 'fragmented' }) : new bunny.WebMOutputFormat(), target: new bunny.StreamTarget(new WritableStream({ async write(chunk) {
-    for (let offset = 0; offset < chunk.data.length; offset += 512 * 1024) await writer.write(chunk.data.subarray(offset, offset + 512 * 1024), chunk.position + offset);
+    await writeMediaChunk(writer, chunk);
     bytes = Math.max(bytes, chunk.position + chunk.data.length);
-  } }), { chunked: true, chunkSize: 512 * 1024 }) });
+  } }), { chunked: true, chunkSize: MEDIA_CHUNK_BYTES }) });
   try {
     const duration = await input.computeDuration();
     const conversion = await bunny.Conversion.init({ input, output, audio: { discard: true } });

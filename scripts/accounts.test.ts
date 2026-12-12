@@ -1,7 +1,7 @@
-import { beforeEach, expect, test } from 'bun:test';
-import { IDBFactory } from 'fake-indexeddb';
+import { beforeEach, expect, spyOn, test } from 'bun:test';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { WorkRepository, openBrowserDriver } from '../src/features/work/repository';
-import { createSession, finishSession, advanceSession, type Baseline } from '../src/features/work/model';
+import { captureCheckpoint, createSession, finishSession, advanceSession, EMPTY_COLLECTION, type Baseline } from '../src/features/work/model';
 import { measurementUpload } from '../src/features/accounts/telemetry';
 import type { AnalysisTicket } from '../src/features/accounts/types';
 import { analysisProfile } from '../server/profiles';
@@ -36,6 +36,133 @@ test('wire data is allowlisted; unknown tracking stays null and summary keeps ex
   expect(wire).not.toContain('landmarks');expect(wire).not.toContain('baseline"');expect(wire).not.toContain('video');
   expect(data.summary.focusMs).toBe(s.focusMs);expect(data.summary.validMs).toBe(s.validMs);expect(data.summary.goodMs).toBe(s.goodMs);
   expect(data.chunks[0].samples.some(v=>v.state==='untracked'&&v.score===null&&v.deviation===null)).toBe(true);
+});
+async function openV1Store(name: string) {
+  const opening = indexedDB.open(name, 1);
+  opening.onupgradeneeded = () => {
+    opening.result.createObjectStore('meta');
+    opening.result.createObjectStore('sessions', { keyPath: 'id' }).createIndex('status', 'status');
+  };
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
+  });
+}
+async function oldClientPut(db: IDBDatabase, session: ReturnType<typeof measurement>) {
+  const tx = db.transaction('sessions', 'readwrite');
+  tx.objectStore('sessions').put(session);
+  await new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error); });
+}
+test('a live v1 tab keeps saving while the new tab checks only card measurements in one transaction', async () => {
+  const db = await openV1Store('piiin-work-v1');
+  let versionChanged = false;
+  db.onversionchange = () => { versionChanged = true; db.close(); };
+  const mine = measurement(), foreign = measurement(), unclaimed = measurement(), unrelated = measurement();
+  mine.analysis = ticket;
+  foreign.analysis = { ...ticket, ownerId: 'bob' };
+  const cards = [mine.id, foreign.id, unclaimed.id, 'orphan'].map((id, index) =>
+    ({ characterId: 'card-' + index, measurementId: id, acquiredAt: '2025-05-01T10:00:00Z', generation: 0 }));
+  const seed = db.transaction(['sessions', 'meta'], 'readwrite');
+  for (const session of [mine, foreign, unclaimed, unrelated]) seed.objectStore('sessions').put(session);
+  seed.objectStore('meta').put({ ...EMPTY_COLLECTION, migrated: true, cards, selectedId: 'card-1' }, 'collection');
+  await new Promise<void>((resolve, reject) => { seed.oncomplete = () => resolve(); seed.onerror = () => reject(seed.error); });
+  const driver = await openBrowserDriver();
+  expect(versionChanged).toBe(false);
+  const active = { ...unrelated, status: 'running' as const, endedAt: null };
+  await oldClientPut(db, active);
+  expect((await driver.session(active.id))?.status).toBe('running');
+  const oldReopened = await openV1Store('piiin-work-v1');
+  expect(oldReopened.version).toBe(1);
+  oldReopened.close();
+
+  const alice = new WorkRepository(driver, true, 'alice');
+  const bob = new WorkRepository(driver, true, 'bob');
+  const reads: { store: string; key: unknown; tx: IDBTransaction }[] = [];
+  const get = IDBObjectStore.prototype.get;
+  const spy = spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (key) {
+    reads.push({ store: this.name, key, tx: this.transaction as unknown as IDBTransaction });
+    return get.call(this, key);
+  });
+  try {
+    expect((await alice.initialize()).cards.map(card => card.characterId)).toEqual(['card-0', 'card-2', 'card-3']);
+    expect(reads.filter(read => read.store === 'sessions').map(read => read.key)).toEqual(cards.map(card => card.measurementId));
+    reads.length = 0;
+    expect((await bob.collection()).selectedId).toBe('card-1');
+    const sessionReads = reads.filter(read => read.store === 'sessions');
+    expect(sessionReads.map(read => read.key)).toEqual(cards.map(card => card.measurementId));
+    expect(new Set(sessionReads.map(read => read.tx)).size).toBe(1);
+    expect(sessionReads[0].tx.mode).toBe('readonly');
+
+    await alice.timer({ focusMinutes: 5, restMinutes: 0, cycles: 1 });
+    expect((await driver.collection())?.cards).toEqual(cards);
+    expect((await driver.collection())?.selectedId).toBe('card-1');
+    await oldClientPut(db, { ...unclaimed, analysis: ticket });
+    expect((await bob.collection()).cards.map(card => card.characterId)).toEqual(['card-1', 'card-3']);
+    await expect(bob.finish(mine, ['normal-nago'])).rejects.toThrow('他のアカウント');
+    await alice.reset();
+    expect((await driver.collection())?.cards).toEqual([cards[1]]);
+    expect((await bob.collection()).selectedId).toBe('card-1');
+    expect((await driver.session(unrelated.id))?.id).toBe(unrelated.id);
+  } finally {
+    spy.mockRestore();
+    db.close();
+  }
+});
+
+test('an owner claim during a collection edit preserves the newly private card', async () => {
+  const old = await openV1Store('piiin-work-v1-claim-during-reset');
+  const driver = await openBrowserDriver('claim-during-reset');
+  const alice = new WorkRepository(driver, false, 'alice');
+  const bob = new WorkRepository(driver, false, 'bob');
+  await alice.initialize();
+  const first = await alice.finish(measurement(), ['normal-nago']);
+  let claimPending = true;
+  const concurrent = new WorkRepository({ ...driver, async compareAndSet(revision, next, record, view) {
+    if (claimPending) {
+      claimPending = false;
+      await oldClientPut(old, { ...first.session, analysis: { ...ticket, ownerId: 'bob' } });
+    }
+    return driver.compareAndSet(revision, next, record, view);
+  } }, false, 'alice');
+  const after = await concurrent.reset();
+  expect(after.cards).toHaveLength(0);
+  expect((await bob.collection()).cards.map(card => card.measurementId)).toEqual([first.session.id]);
+  old.close();
+});
+
+test('finish loads the collection once and checks developer access only for a selected reward', async () => {
+  const driver = await openBrowserDriver('new');
+  const repo = new WorkRepository(driver, false, 'alice');
+  await repo.initialize();
+  const loads = spyOn(driver, 'collection');
+  let checks = 0;
+  const verify = async () => { checks++; return true; };
+  const ids = ['normal-nago', 'sakura-nago'];
+  try {
+    await repo.finish(measurement(), ids, verify);
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(checks).toBe(0);
+    await repo.nextReward('sakura-nago', ids, true);
+    loads.mockClear();
+    const next = await repo.finish(measurement(), ids, verify);
+    expect(next.session.acquiredCharacterId).toBe('sakura-nago');
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(checks).toBe(1);
+  } finally {
+    loads.mockRestore();
+  }
+});
+
+test('analysis of an interrupted measurement uses its checkpoint end date', async () => {
+  const repo = new WorkRepository(await openBrowserDriver('space-a'), false, 'alice');
+  const start = Date.parse('2025-05-01T10:00:00Z');
+  const session = createSession('interrupted-analytics', { focusMinutes: 1, restMinutes: 0, cycles: 1 }, 0, baseline, start);
+  await repo.checkpoint(captureCheckpoint(session, start + 5000));
+  await repo.recover();
+  const recovered = (await repo.session(session.id))!;
+  const { summary } = measurementUpload(recovered, ticket);
+  expect(summary).toMatchObject({ status: 'interrupted', endedAt: '2025-05-01T10:00:05.000Z' });
+  expect(summary).not.toHaveProperty('checkpointAt');
 });
 test('People information is optional, invalid or partial values remain null, DOB is never retained',()=>{
   const now=new Date('2026-11-08T00:00:00Z');expect(analysisProfile({},now).ageYears).toBeNull();
