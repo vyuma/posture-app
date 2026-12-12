@@ -13,7 +13,7 @@ import { CalibrationProgress } from './CalibrationProgress';
 
 export type MeasureStage = 'prepare' | 'calibrate' | 'ready' | 'active';
 export function MeasureScreen({ stage, session, videoRef, canvasRef, status, ready, remainingCalibrationMs, onRegister, onCancel, onRecalibrate, onPause, onFinish, widgetEnabled = true, recording = false, onWidgetChange, sound, onSoundChange }: {
-  stage: MeasureStage; session: Session | null; videoRef: RefObject<HTMLVideoElement | null>; canvasRef: RefObject<HTMLCanvasElement | null>; status: string; ready: boolean; remainingCalibrationMs: number; tracking: boolean;
+  stage: MeasureStage; session: Session | null; videoRef: RefObject<HTMLVideoElement | null>; canvasRef: RefObject<HTMLCanvasElement | null>; status: string; ready: boolean; remainingCalibrationMs: number;
   onRegister: () => void; onCancel: () => void; onRecalibrate: () => void; onPause: () => void; onFinish: () => void;
   recording?: boolean; widgetEnabled?: boolean; onWidgetChange?: (value: boolean) => void; sound?: SoundSettings; onSoundChange?: (value: SoundSettings) => void;
 }) {
