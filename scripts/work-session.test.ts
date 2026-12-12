@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { IDBFactory } from 'fake-indexeddb';
-import { advanceSession, beginCalibration, createSession, endCalibration, finishSession, goodRatio, pauseSession, resumeSession, normalizeTimer, timerValid, displayScore, type Baseline } from '../src/features/work/model';
+import { advanceSession, beginCalibration, captureCheckpoint, createSession, endCalibration, finishSession, goodRatio, pauseSession, resumeSession, normalizeTimer, timerValid, displayScore, type Baseline } from '../src/features/work/model';
 import { openBrowserDriver, WorkRepository } from '../src/features/work/repository';
 import { graphSegments, graphTimeTicks, closestGraphSample } from '../src/features/work/ScoreGraph';
 import { advanceWithRestCue } from '../src/features/work/sessionSound';
@@ -84,6 +84,51 @@ describe('atomic local history and collection', () => {
   test('reset retains history and timer, rejects old rewards, restart never imports erased cards', async () => { const { repo, driver } = await repository(); const session = finishGood(); await repo.timer(settings); await repo.finish(session, ['normal-nago']); await repo.select('normal-nago'); await repo.reset(); await repo.finish(session, ['normal-nago']); await repo.finish(finishGood(0), ['normal-nago']); const reopened = new WorkRepository(driver); await reopened.initialize(); const collection = await reopened.collection(); expect(collection.cards).toHaveLength(0); expect(collection.selectedId).toBeNull(); expect(collection.timer).toEqual(settings); expect((await reopened.session(session.id))?.acquiredCharacterId).toBe('normal-nago'); expect((await reopened.finish(finishGood(collection.generation), ['normal-nago'], true)).session.acquiredCharacterId).toBe('normal-nago'); });
   test('unique rewards stop after catalog completion', async () => { const { repo } = await repository(); for (let i = 0; i < 4; i++) await repo.finish(finishGood(), ['normal-nago', 'shin-anago']); expect((await repo.collection()).cards.map(card => card.characterId)).toEqual(['normal-nago', 'shin-anago']); });
   test('crash recovery retains checkpoint without reward or automatic resumption', async () => { const { repo } = await repository(); const session = make(); run(session, 10); await repo.checkpoint(session); expect(await repo.recover()).toBe(1); expect((await repo.session(session.id))?.status).toBe('interrupted'); finishSession(session); const recovered = await repo.finish(session, ['normal-nago']); expect(recovered.collection.cards).toHaveLength(0); expect(recovered.session.status).toBe('interrupted'); });
+  test('after a later reopen a paused session ends at its last captured checkpoint', async () => {
+    const { repo, driver } = await repository();
+    const start = Date.parse('2025-05-01T10:00:00Z');
+    const session = createSession('paused-checkpoint', settings, 0, baseline, start);
+    run(session, 2);
+    pauseSession(session, good);
+    run(session, 3);
+    const checkpoint = captureCheckpoint(session, start + 8_000);
+    // A queued write owns the captured values, even if the live clock advances.
+    run(session, 2);
+    await repo.checkpoint(checkpoint);
+    const reopened = new WorkRepository(driver);
+    await reopened.recover();
+    const recovered = await reopened.session(session.id);
+    expect(recovered).toMatchObject({
+      status: 'interrupted', endedAt: '2025-05-01T10:00:08.000Z',
+      elapsedMs: 5000, focusMs: 2000, rewardQualified: false,
+    });
+    expect(await reopened.recover()).toBe(0);
+    expect((await reopened.session(session.id))?.endedAt).toBe(recovered?.endedAt);
+  });
+  test('older unfinished records estimate the end from elapsed time including pauses', async () => {
+    const { repo, driver } = await repository();
+    const start = Date.parse('2025-05-01T10:00:00Z');
+    const old = createSession('old-checkpoint', settings, 0, baseline, start);
+    run(old, 2);
+    beginCalibration(old, good);
+    run(old, 4);
+    await driver.checkpoint(old);
+    await repo.recover();
+    expect(await repo.session(old.id)).toMatchObject({
+      endedAt: '2025-05-01T10:00:06.000Z', focusMs: 2000, elapsedMs: 6000,
+    });
+  });
+  test('recovery handles a wall clock adjustment and an undated record independently', async () => {
+    const { repo, driver } = await repository();
+    const start = Date.parse('2025-05-01T10:00:00Z');
+    const session = createSession('adjusted-clock', settings, 0, baseline, start);
+    run(session, 1);
+    await driver.checkpoint({ ...session, id: 'undated', startedAt: '' });
+    await driver.checkpoint(captureCheckpoint(session, start - 1000));
+    expect(await repo.recover()).toBe(2);
+    expect((await repo.session('undated'))?.endedAt).toBeNull();
+    expect((await repo.session(session.id))?.endedAt).toBe('2025-05-01T10:00:01.000Z');
+  });
   test('ordinary and signed-out users cannot set or consume a developer reward choice', async () => {
     const {repo}=await repository();const ids=['normal-nago','sakura-nago'];
     await expect(repo.nextReward('sakura-nago',ids)).rejects.toThrow('開発者ログイン');

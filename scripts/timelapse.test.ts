@@ -3,6 +3,9 @@ import { IDBFactory } from 'fake-indexeddb';
 import { clampRect, eventAt, petEvent, replayPet, type Clip } from '../src/features/timelapse/model';
 import { recordingAllowed } from '../src/features/timelapse/recorder';
 import { openBrowserTimelapse } from '../src/features/timelapse/storage';
+import { mediaFileName } from '../src/features/timelapse/mediaGeneration';
+import { openBrowserDriver, WorkRepository } from '../src/features/work/repository';
+import { cleanResetTimelapses, resetCollectionAndTimelapses } from '../src/features/work/collectionReset';
 import type { WidgetState } from '../src/features/work/Widget';
 
 const widget: WidgetState = { sessionId: 'one', phase: 'focus', paused: false, bad: false, badSince: null, remainingMs: 60_000, durationMs: 60_000, cycle: 1, cycles: 2 };
@@ -46,6 +49,68 @@ test('reset rejects delayed metadata writes without touching measurement records
   await store.clear(); expect(await store.get('one')).toBeNull(); expect(await store.epoch()).toBe(1);
   await expect(store.put(clip)).rejects.toThrow('初期化後');
   expect(await store.get('one')).toBeNull();
+});
+
+test('collection reset preserves media on a failed commit, then retries only retired files after reopening', async () => {
+  const previousDatabase = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const previousStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const files = new Set(['old.webm', 'export-old.mp4', 'previous-ready-g0.webm']);
+  let refuseRemoval = true;
+  const directory = {
+    async *keys() { yield* [...files]; },
+    async removeEntry(name: string) {
+      if (refuseRemoval) throw new Error('file in use');
+      files.delete(name);
+    },
+  };
+  try {
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: {
+      getDirectory: async () => ({ getDirectoryHandle: async () => directory }),
+    } });
+    const driver = await openBrowserDriver('reset-test');
+    const repo = new WorkRepository(driver, false);
+    const initial = await repo.initialize();
+    // This profile already experienced earlier resets, before files had a generation suffix.
+    const oldCollection = { ...initial, generation: 3, revision: initial.revision + 1, cards: [
+      { characterId: 'normal-nago', measurementId: 'old', generation: 3, acquiredAt: '2026-10-12T12:00:00Z' },
+    ] };
+    await driver.compareAndSet(initial.revision, oldCollection);
+    const old: Clip = { id: 'old', sessionId: 'old', generation: 3, epoch: 0, state: 'ready',
+      file: 'old.webm', mime: 'video/webm', bytes: 1, width: 1280, height: 720, duration: 5,
+      createdAt: '', assetVersion: 'expression-states-v1', events: [] };
+    const media = await openBrowserTimelapse(`reset-${crypto.randomUUID()}`);
+    await media.put(old);
+    const failing = new WorkRepository({ ...driver, compareAndSet: async () => { throw new Error('disk full'); } }, false);
+    await expect(resetCollectionAndTimelapses(failing, async () => media, () => {})).rejects.toThrow('disk full');
+    expect(await repo.collection()).toEqual(oldCollection);
+    expect(await media.get('old')).toEqual(old);
+    expect(files.size).toBe(3);
+
+    let committed = false;
+    await expect(resetCollectionAndTimelapses(repo, async () => media, () => { committed = true; })).rejects.toThrow('file in use');
+    expect(committed).toBe(true);
+    const reopened = await new WorkRepository(await openBrowserDriver('reset-test'), false).initialize();
+    expect(reopened.cards).toEqual([]);
+    expect(reopened.timelapseResetGeneration).toBe(4);
+    expect(await media.get('old')).toBeNull();
+    await expect(media.put(old)).rejects.toThrow('初期化後');
+
+    const fresh = { ...old, id: 'new', sessionId: 'new', generation: 4, file: mediaFileName('new', 4, 'webm') };
+    files.add(fresh.file);
+    await media.put(fresh);
+    refuseRemoval = false;
+    await cleanResetTimelapses(reopened, async () => media);
+    await cleanResetTimelapses(reopened, async () => media);
+    expect([...files]).toEqual([fresh.file]);
+    expect(await media.get('new')).toEqual(fresh);
+    await expect(media.writer('old.webm', 0)).rejects.toThrow('取り消されました');
+  } finally {
+    if (previousDatabase) Object.defineProperty(globalThis, 'indexedDB', previousDatabase);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+    if (previousStorage) Object.defineProperty(navigator, 'storage', previousStorage);
+    else Reflect.deleteProperty(navigator, 'storage');
+  }
 });
 
 test('a full disk stops only recording, preserves older clips and releases the cloned camera track', async () => {

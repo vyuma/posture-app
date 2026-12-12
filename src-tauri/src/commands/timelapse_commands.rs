@@ -12,19 +12,46 @@ fn file_name(value: &Value) -> Result<&str, String> {
     if stem.is_empty() || stem.len() > 120 || !stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') { return Err("invalid video name".into()); }
     Ok(name)
 }
+fn media_generation(name: &str) -> i64 {
+    name.rsplit_once('.').and_then(|(stem, _)| stem.rsplit_once("-g"))
+        .and_then(|(_, generation)| generation.parse::<u32>().ok()).map(i64::from).unwrap_or(0)
+}
+
+fn remove_older_files(directory: &Path, generation: i64) -> Result<(), String> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if media_generation(&entry.file_name().to_string_lossy()) < generation {
+            fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
 fn execute(root: &Path, downloads: &Path, operation: &str, payload: Value) -> Result<Value, String> {
+    execute_with_destination(root, downloads, operation, payload, false)
+}
+fn execute_with_destination(root: &Path, downloads: &Path, operation: &str, payload: Value, share_cache: bool) -> Result<Value, String> {
     let _guard = MEDIA_LOCK.lock().map_err(|e| e.to_string())?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    let db = Connection::open(root.join("timelapse.sqlite3")).map_err(|e| e.to_string())?;
+    let mut db = Connection::open(root.join("timelapse.sqlite3")).map_err(|e| e.to_string())?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY, epoch INTEGER NOT NULL);
-        INSERT OR IGNORE INTO meta(id,epoch) VALUES(1,0);").map_err(|e| e.to_string())?;
-    let epoch: i64 = db.query_row("SELECT epoch FROM meta WHERE id=1", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        INSERT OR IGNORE INTO meta(id,epoch) VALUES(1,0);
+        CREATE TABLE IF NOT EXISTS cleanup (id INTEGER PRIMARY KEY, cutoff INTEGER NOT NULL, finished INTEGER NOT NULL);
+        INSERT OR IGNORE INTO cleanup(id,cutoff,finished) VALUES(1,0,0);").map_err(|e| e.to_string())?;
+    let (epoch, cutoff, finished): (i64, i64, i64) = db.query_row(
+        "SELECT epoch,cutoff,finished FROM meta JOIN cleanup USING(id) WHERE id=1", [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| e.to_string())?;
     let media = root.join("timelapse");
     if matches!(operation, "create" | "write" | "put") {
         let incoming = if operation == "put" { payload["clip"]["epoch"].as_i64() } else { payload["epoch"].as_i64() };
-        if incoming != Some(epoch) { return Err("コレクション初期化後の動画は保存できません".into()); }
+        let generation = if operation == "put" { payload["clip"]["generation"].as_i64().unwrap_or(0) } else { media_generation(file_name(&payload)?) };
+        if incoming != Some(epoch) || generation < cutoff { return Err("コレクション初期化後の動画は保存できません".into()); }
     }
     match operation {
         "epoch" => Ok(json!(epoch)),
@@ -41,6 +68,19 @@ fn execute(root: &Path, downloads: &Path, operation: &str, payload: Value) -> Re
             file.write_all(&data).map_err(|e| e.to_string())?; file.sync_data().map_err(|e| e.to_string())?; Ok(Value::Null) },
         "path" => { let path = media.join(file_name(&payload)?); if !path.is_file() { return Err("動画ファイルが見つかりません".into()); } Ok(json!(path)) },
         "remove" => { let path = media.join(file_name(&payload)?); if path.exists() { fs::remove_file(path).map_err(|e| e.to_string())?; } Ok(Value::Null) },
+        "clear_before" => {
+            let generation = payload["generation"].as_i64().filter(|n| *n >= 0).ok_or("invalid reset generation")?;
+            if finished >= generation { return Ok(Value::Null); }
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            tx.execute("UPDATE cleanup SET cutoff=MAX(cutoff,?1) WHERE id=1", [generation]).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM clips WHERE COALESCE(json_extract(data,'$.generation'),0) < ?1", [generation]).map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+
+            remove_older_files(&media, generation)?;
+            remove_older_files(&root.join("timelapse-shared"), generation)?;
+            db.execute("UPDATE cleanup SET finished=?1 WHERE id=1", [generation]).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        },
         "clear" => {
             // Bump first: delayed recorder/export commands cannot recreate deleted files.
             db.execute("UPDATE meta SET epoch=epoch+1 WHERE id=1", []).map_err(|e| e.to_string())?;
@@ -70,7 +110,11 @@ fn execute(root: &Path, downloads: &Path, operation: &str, payload: Value) -> Re
             fs::create_dir_all(downloads).map_err(|e| e.to_string())?;
             let suffix = if name.ends_with(".mp4") { "mp4" } else { "webm" };
             let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis();
-            let path = downloads.join(format!("PiiiN-{stamp}.{suffix}"));
+            let path = if share_cache {
+                downloads.join(format!("PiiiN-{stamp}-g{}.{suffix}", media_generation(name)))
+            } else {
+                downloads.join(format!("PiiiN-{stamp}.{suffix}"))
+            };
             let mut target = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
             let mut source = fs::File::open(media.join(name)).map_err(|e| e.to_string())?;
             std::io::copy(&mut source, &mut target).map_err(|e| e.to_string())?;
@@ -136,6 +180,38 @@ async fn show_video_share(window: &tauri::WebviewWindow, path: String) -> Result
 mod tests {
     use super::*;
     #[test]
+    fn cleanup_retries_only_files_from_retired_generations() {
+        let root = std::env::temp_dir().join(format!("piiin-timelapse-generation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let downloads = root.join("downloads");
+        let cache = root.join("timelapse-shared");
+        let media = root.join("timelapse");
+        execute(&root, &downloads, "create", json!({"name":"legacy.webm","epoch":0})).unwrap();
+        execute(&root, &downloads, "put", json!({"clip":{"id":"legacy","generation":2,"epoch":0}})).unwrap();
+        let delivered = execute(&root, &downloads, "deliver", json!({"name":"legacy.webm"})).unwrap();
+        let old_share = execute_with_destination(&root, &cache, "deliver", json!({"name":"legacy.webm"}), true).unwrap();
+
+        let blocking_entry = media.join("old-g2.webm");
+        fs::create_dir(&blocking_entry).unwrap();
+        assert!(execute(&root, &downloads, "clear_before", json!({"generation":3})).is_err());
+        assert_eq!(execute(&root, &downloads, "get", json!({"id":"legacy"})).unwrap(), Value::Null);
+        assert!(execute(&root, &downloads, "create", json!({"name":"late-g2.webm","epoch":0})).is_err());
+
+        execute(&root, &downloads, "create", json!({"name":"new-g3.webm","epoch":0})).unwrap();
+        execute(&root, &downloads, "put", json!({"clip":{"id":"new","generation":3,"epoch":0}})).unwrap();
+        let new_share = execute_with_destination(&root, &cache, "deliver", json!({"name":"new-g3.webm"}), true).unwrap();
+        fs::remove_dir(blocking_entry).unwrap();
+        for _ in 0..2 { execute(&root, &downloads, "clear_before", json!({"generation":3})).unwrap(); }
+        assert!(media.join("new-g3.webm").is_file());
+        assert_eq!(execute(&root, &downloads, "get", json!({"id":"new"})).unwrap()["generation"], 3);
+        assert!(!media.join("legacy.webm").exists());
+        assert!(!Path::new(old_share.as_str().unwrap()).exists());
+        assert!(Path::new(new_share.as_str().unwrap()).is_file());
+        assert!(Path::new(delivered.as_str().unwrap()).is_file());
+        assert!(execute(&root, &downloads, "cache_share", json!({"name":"new-g3.webm"})).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn deletion_rejects_stale_writes_and_keeps_external_files() {
         let root = std::env::temp_dir().join(format!("piiin-timelapse-{}", std::process::id()));
         let downloads = root.join("exports"); let _ = fs::remove_dir_all(&root);
@@ -159,7 +235,7 @@ async fn deliver_store_video(_app: &tauri::AppHandle, window: &tauri::WebviewWin
         // Keep a stable local copy while the share service reads it. Removing the
         // temporary export in the frontend must not invalidate the selected file.
         let cache = root.join("timelapse-shared");
-        let path = tauri::async_runtime::spawn_blocking(move || execute(&root, &cache, "deliver", payload)).await.map_err(|e| e.to_string())??;
+        let path = tauri::async_runtime::spawn_blocking(move || execute_with_destination(&root, &cache, "deliver", payload, true)).await.map_err(|e| e.to_string())??;
         let path = path.as_str().ok_or("missing exported video")?.to_string();
         show_video_share(window, path.clone()).await?;
         return Ok(json!({"path":path,"shared":true}));

@@ -1,7 +1,7 @@
-import { beforeEach, expect, test } from 'bun:test';
-import { IDBFactory } from 'fake-indexeddb';
+import { beforeEach, expect, spyOn, test } from 'bun:test';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { WorkRepository, openBrowserDriver } from '../src/features/work/repository';
-import { createSession, finishSession, advanceSession, type Baseline } from '../src/features/work/model';
+import { captureCheckpoint, createSession, finishSession, advanceSession, EMPTY_COLLECTION, type Baseline } from '../src/features/work/model';
 import { measurementUpload } from '../src/features/accounts/telemetry';
 import type { AnalysisTicket } from '../src/features/accounts/types';
 import { analysisProfile } from '../server/profiles';
@@ -36,6 +36,111 @@ test('wire data is allowlisted; unknown tracking stays null and summary keeps ex
   expect(wire).not.toContain('landmarks');expect(wire).not.toContain('baseline"');expect(wire).not.toContain('video');
   expect(data.summary.focusMs).toBe(s.focusMs);expect(data.summary.validMs).toBe(s.validMs);expect(data.summary.goodMs).toBe(s.goodMs);
   expect(data.chunks[0].samples.some(v=>v.state==='untracked'&&v.score===null&&v.deviation===null)).toBe(true);
+});
+test('upgrades legacy mixed-owner cards on demand and reads one ownership map on later opens', async () => {
+  const opening = indexedDB.open('piiin-work-v1', 1);
+  opening.onupgradeneeded = () => {
+    opening.result.createObjectStore('meta');
+    opening.result.createObjectStore('sessions', { keyPath: 'id' }).createIndex('status', 'status');
+  };
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
+  });
+  const mine = measurement(), foreign = measurement(), unclaimed = measurement(), unrelated = measurement();
+  mine.analysis = ticket;
+  foreign.analysis = { ...ticket, ownerId: 'bob' };
+  const cards = [mine.id, foreign.id, unclaimed.id, 'orphan'].map((id, index) =>
+    ({ characterId: 'card-' + index, measurementId: id, acquiredAt: '2025-05-01T10:00:00Z', generation: 0 }));
+  const seed = db.transaction(['sessions', 'meta'], 'readwrite');
+  for (const session of [mine, foreign, unclaimed, unrelated]) seed.objectStore('sessions').put(session);
+  seed.objectStore('meta').put({ ...EMPTY_COLLECTION, migrated: true, cards, selectedId: 'card-1' }, 'collection');
+  await new Promise<void>((resolve, reject) => { seed.oncomplete = () => resolve(); seed.onerror = () => reject(seed.error); });
+  db.close();
+
+  const driver = await openBrowserDriver();
+  const alice = new WorkRepository(driver, true, 'alice');
+  const bob = new WorkRepository(driver, true, 'bob');
+  const reads: { store: string; key: unknown }[] = [];
+  const get = IDBObjectStore.prototype.get;
+  const spy = spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (key) {
+    reads.push({ store: this.name, key });
+    return get.call(this, key);
+  });
+  try {
+    expect((await alice.initialize()).cards.map(card => card.characterId)).toEqual(['card-0', 'card-2', 'card-3']);
+    expect(reads.filter(read => read.store === 'sessions').map(read => read.key)).toEqual(cards.map(card => card.measurementId));
+    reads.length = 0;
+    expect((await bob.collection()).selectedId).toBe('card-1');
+    expect(reads).toEqual([{ store: 'meta', key: 'collection' }, { store: 'meta', key: 'cardOwners' }]);
+
+    await alice.timer({ focusMinutes: 5, restMinutes: 0, cycles: 1 });
+    expect((await driver.collection())?.cards).toEqual(cards);
+    expect((await driver.collection())?.selectedId).toBe('card-1');
+    await alice.setAnalysis(unclaimed.id, ticket);
+    expect((await bob.collection()).cards.map(card => card.characterId)).toEqual(['card-1', 'card-3']);
+    await expect(bob.finish(mine, ['normal-nago'])).rejects.toThrow('他のアカウント');
+    await alice.reset();
+    expect((await driver.collection())?.cards).toEqual([cards[1]]);
+    expect((await bob.collection()).selectedId).toBe('card-1');
+    expect((await driver.session(unrelated.id))?.id).toBe(unrelated.id);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('an owner claim during a collection edit preserves the newly private card', async () => {
+  const driver = await openBrowserDriver('claim-during-reset');
+  const alice = new WorkRepository(driver, false, 'alice');
+  const bob = new WorkRepository(driver, false, 'bob');
+  await alice.initialize();
+  const first = await alice.finish(measurement(), ['normal-nago']);
+  let claimPending = true;
+  const concurrent = new WorkRepository({ ...driver, async compareAndSet(revision, next, record) {
+    if (claimPending) {
+      claimPending = false;
+      await bob.setAnalysis(first.session.id, { ...ticket, ownerId: 'bob' });
+    }
+    return driver.compareAndSet(revision, next, record);
+  } }, false, 'alice');
+  const after = await concurrent.reset();
+  expect(after.cards).toHaveLength(0);
+  expect((await bob.collection()).cards.map(card => card.measurementId)).toEqual([first.session.id]);
+});
+
+test('finish loads the collection once and checks developer access only for a selected reward', async () => {
+  const driver = await openBrowserDriver('new');
+  const repo = new WorkRepository(driver, false, 'alice');
+  await repo.initialize();
+  const loads = spyOn(driver, 'collection');
+  let checks = 0;
+  const verify = async () => { checks++; return true; };
+  const ids = ['normal-nago', 'sakura-nago'];
+  try {
+    await repo.finish(measurement(), ids, verify);
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(checks).toBe(0);
+    await repo.nextReward('sakura-nago', ids, true);
+    loads.mockClear();
+    const next = await repo.finish(measurement(), ids, verify);
+    expect(next.session.acquiredCharacterId).toBe('sakura-nago');
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(checks).toBe(1);
+  } finally {
+    loads.mockRestore();
+  }
+});
+
+test('analysis of an interrupted measurement uses its checkpoint end date', async () => {
+  const repo = new WorkRepository(await openBrowserDriver('space-a'), false, 'alice');
+  const start = Date.parse('2025-05-01T10:00:00Z');
+  const session = createSession('interrupted-analytics', { focusMinutes: 1, restMinutes: 0, cycles: 1 }, 0, baseline, start);
+  await repo.checkpoint(captureCheckpoint(session, start + 5000));
+  await repo.recover();
+  const recovered = (await repo.session(session.id))!;
+  const { summary } = measurementUpload(recovered, ticket);
+  expect(summary).toMatchObject({ status: 'interrupted', endedAt: '2025-05-01T10:00:05.000Z' });
+  expect(summary).not.toHaveProperty('checkpointAt');
 });
 test('People information is optional, invalid or partial values remain null, DOB is never retained',()=>{
   const now=new Date('2026-11-08T00:00:00Z');expect(analysisProfile({},now).ageYears).toBeNull();

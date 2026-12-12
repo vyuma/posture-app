@@ -1,3 +1,5 @@
+import { MEDIA_CHUNK_BYTES, writeMediaChunk } from "./writeMediaChunk";
+import { mediaFileName } from "./mediaGeneration";
 import { openVideoFrames } from './videoFrames';
 import { createComposition } from './composition';
 import { timelapseTimeline } from './timeline';
@@ -28,11 +30,12 @@ export async function exportVideo(store: TimelapseStore, clip: Clip, settings: T
   const codec = await bunny.canEncodeVideo('avc', { width: canvas.width, height: canvas.height }) ? 'avc' : await bunny.canEncodeVideo('vp8', { width: canvas.width, height: canvas.height }) ? 'vp8' : null;
   if (!codec) { throw new Error('この環境では動画を作成できません。録画原本は保持されています。'); }
   const mime = codec === 'avc' ? 'video/mp4' : 'video/webm';
-  const name = `export-${crypto.randomUUID()}.${codec === 'avc' ? 'mp4' : 'webm'}`;
+  const name = mediaFileName(`export-${crypto.randomUUID()}`, clip.generation, codec === 'avc' ? 'mp4' : 'webm');
   const writer = await store.writer(name, clip.epoch);
   const output = new bunny.Output({ format: codec === 'avc' ? new bunny.Mp4OutputFormat({ fastStart: 'fragmented' }) : new bunny.WebMOutputFormat(), target: new bunny.StreamTarget(new WritableStream({ async write(chunk) {
-    signal.throwIfAborted(); for (let offset = 0; offset < chunk.data.length; offset += 512 * 1024) await writer.write(chunk.data.subarray(offset, offset + 512 * 1024), chunk.position + offset);
-  } }), { chunked: true, chunkSize: 512 * 1024 }) });
+    signal.throwIfAborted();
+    await writeMediaChunk(writer, chunk);
+  } }), { chunked: true, chunkSize: MEDIA_CHUNK_BYTES }) });
   let composition: Awaited<ReturnType<typeof createComposition>> | undefined;
   try {
     signal.throwIfAborted();

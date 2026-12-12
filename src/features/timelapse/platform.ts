@@ -18,7 +18,7 @@ return {
     }, async close() { closed = true; }, async abort() { closed = true; } };
   },
   async media(name) { return { url: convertFileSrc(await call<string>('path', { name })), release() {} }; },
-  remove: name => call('remove', { name }), clear: () => call('clear'), recover: () => call('recover'),
+  remove: name => call('remove', { name }), clear: () => call('clear'), clearBefore: generation => call('clear_before', { generation }), recover: () => call('recover'),
   releaseExport: name => call('remove', { name }),
   async deliver(name, _mime, share) {
     if (share) { const result = await call<{ path: string; shared: boolean }>('share', { name }); return result.shared ? '共有メニューを開きました。共有先を選んでください。' : `動画を保存しました。共有先にファイルを添付してください。\n${result.path}`; }
@@ -26,7 +26,7 @@ return {
   },
 };
 }
-export const openTimelapseStore = async () => isTauri() ? makeNativeStore() : openBrowserTimelapse(scopedDatabase('piiin-timelapse'));
+export const openTimelapseStore = async (space = activeSpace()) => isTauri() ? makeNativeStore(false, space) : openBrowserTimelapse(scopedDatabase('piiin-timelapse', space));
 export const openTimelapseTestStore = async () => isTauri() ? makeNativeStore(true) : openBrowserTimelapse('piiin-timelapse-qa');
 export const canResizeTimelapsePreview = isTauri();
 export const resizeTimelapsePreview = (width: number, height: number) => invoke('work_preview_window', { width, height });

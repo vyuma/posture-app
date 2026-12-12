@@ -10,6 +10,7 @@ export async function openWorkRepository(space = activeSpace(), owner = activeOw
   if (!isDesktop) return new WorkRepository(await openBrowserDriver(space), space === 'legacy', owner);
   const call = <T>(operation: string, payload?: unknown) => invoke<T>('work_database', { operation, payload: payload ?? null, space });
   const driver: WorkDriver = {
+    hiddenCardMeasurements: (ids, owner) => call('hidden_card_measurements', { ids, owner }),
     list: () => call('list'), setAnalysis: (id, analysis) => call('analysis', { id, analysis }),
     collection: () => call('collection'), session: id => call('session', { id }), interrupted: () => call('interrupted'),
     checkpoint: session => call('checkpoint', { session }), compareAndSet: (revision, collection, session) => call('commit', { revision, collection, session: session ?? null }),
