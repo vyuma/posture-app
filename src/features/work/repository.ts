@@ -3,12 +3,14 @@ import type { AnalysisTicket } from '../accounts/types';
 import { normalizeCharacterId } from '../characters/characterIds';
 import { chooseReward, DEFAULT_TIMER, EMPTY_COLLECTION, normalizeTimer, type Card, type Collection, type Session, type TimerSettings } from './model';
 
+type ExpectedCardView = { owner: string; visibleIds: string[] };
+
 export interface WorkDriver {
   collection(): Promise<Collection | null>;
   session(id: string): Promise<Session | null>;
   hiddenCardMeasurements(ids: string[], owner: string): Promise<string[]>;
   checkpoint(session: Session): Promise<void>;
-  compareAndSet(revision: number | null, collection: Collection, session?: Session): Promise<boolean>;
+  compareAndSet(revision: number | null, collection: Collection, session?: Session, view?: ExpectedCardView): Promise<boolean>;
   interrupted(): Promise<Session[]>;
   list?(): Promise<Session[]>;
   setAnalysis?(id: string, analysis: AnalysisTicket): Promise<void>;
@@ -23,49 +25,33 @@ function cardOwner(session?: Session): string | null | false {
   return typeof session.analysis.ownerId === 'string' ? session.analysis.ownerId : false;
 }
 
-type CardOwners = Map<string, ReturnType<typeof cardOwner>>;
-async function readCardOwners(meta: IDBObjectStore): Promise<CardOwners> {
-  return await request<CardOwners | undefined>(meta.get('cardOwners')) ?? new Map();
+async function hiddenCardIds(store: IDBObjectStore, ids: string[], owner: string) {
+  const hidden = await Promise.all(ids.map(async id => {
+    const saved = cardOwner(await request<Session | undefined>(store.get(id)));
+    return saved !== null && saved !== owner;
+  }));
+  return ids.filter((_, index) => hidden[index]);
 }
-async function changeCardOwner(meta: IDBObjectStore, id: string, owner: ReturnType<typeof cardOwner>) {
+async function cardVisibilityChanged(meta: IDBObjectStore, id: string) {
   const current = await request<Collection | undefined>(meta.get('collection'));
-  if (!current?.cards.some(card => card.measurementId === id)) return;
-  const owners = await readCardOwners(meta);
-  owners.set(id, owner);
-  meta.put(owners, 'cardOwners');
-  // Force concurrent edits to retry if their visible card list no longer matches.
-  meta.put({ ...current, revision: current.revision + 1 }, 'collection');
+  if (current?.cards.some(card => card.measurementId === id)) {
+    meta.put({ ...current, revision: current.revision + 1 }, 'collection');
+  }
 }
 
 export async function openBrowserDriver(space = 'legacy'): Promise<WorkDriver> {
-  // The version upgrade closes older writers before we cache ownership in meta.
-  const opening = indexedDB.open(scopedDatabase('piiin-work-v1', space), 2);
-  opening.onupgradeneeded = event => {
+  // Reuse the existing version. A new database defaults to v1, just like older tabs.
+  const opening = indexedDB.open(scopedDatabase('piiin-work-v1', space));
+  opening.onupgradeneeded = () => {
     const db = opening.result;
-    if (event.oldVersion === 0) {
-      db.createObjectStore('meta');
-      db.createObjectStore('sessions', { keyPath: 'id' }).createIndex('status', 'status');
-    }
+    db.createObjectStore('meta');
+    db.createObjectStore('sessions', { keyPath: 'id' }).createIndex('status', 'status');
   };
   const db = await request(opening);
   db.onversionchange = () => db.close();
   return {
-    async hiddenCardMeasurements(ids, owner) {
-      const tx = db.transaction(['meta', 'sessions'], 'readwrite');
-      const meta = tx.objectStore('meta');
-      const done = transactionDone(tx);
-      const owners = await readCardOwners(meta);
-      const missing = ids.filter(id => !owners.has(id));
-      if (missing.length) {
-        // A version 1 database needs one lookup for each existing card, once.
-        const sessions = tx.objectStore('sessions');
-        await Promise.all(missing.map(async id => {
-          owners.set(id, cardOwner(await request<Session | undefined>(sessions.get(id))));
-        }));
-        meta.put(owners, 'cardOwners');
-      }
-      await done;
-      return ids.filter(id => owners.get(id) !== null && owners.get(id) !== owner);
+    hiddenCardMeasurements(ids, owner) {
+      return hiddenCardIds(db.transaction('sessions').objectStore('sessions'), ids, owner);
     },
     async list() { return request<Session[]>(db.transaction('sessions').objectStore('sessions').getAll()); },
     async setAnalysis(id, analysis) {
@@ -80,7 +66,7 @@ export async function openBrowserDriver(space = 'legacy'): Promise<WorkDriver> {
         throw new Error('他のアカウントの記録は変更できません。');
       }
       if (previousOwner !== analysis.ownerId) {
-        await changeCardOwner(tx.objectStore('meta'), id, analysis.ownerId);
+        await cardVisibilityChanged(tx.objectStore('meta'), id);
       }
       store.put({ ...value, analysis });
       await done;
@@ -93,25 +79,31 @@ export async function openBrowserDriver(space = 'legacy'): Promise<WorkDriver> {
       if (!existing || !['completed', 'interrupted'].includes(existing.status)) {
         store.put(session);
         if (cardOwner(existing) !== cardOwner(session)) {
-          await changeCardOwner(tx.objectStore('meta'), session.id, cardOwner(session));
+          await cardVisibilityChanged(tx.objectStore('meta'), session.id);
         }
       }
       await done;
     },
-    async compareAndSet(revision, collection, session) {
+    async compareAndSet(revision, collection, session, view) {
       const tx = db.transaction(['meta', 'sessions'], 'readwrite'); const done = transactionDone(tx);
       const meta = tx.objectStore('meta'); const current = await request<Collection | undefined>(meta.get('collection'));
       if ((current?.revision ?? null) !== revision) { await done; return false; }
+      if (view && current?.cards.length) {
+        // A v1 tab can claim a card without incrementing the collection revision.
+        const ids = current.cards.map(card => card.measurementId);
+        const hidden = new Set(await hiddenCardIds(tx.objectStore('sessions'), ids, view.owner));
+        const expected = new Set(view.visibleIds);
+        const visibilityChanged = ids.some(id => {
+          const currentlyVisible = !hidden.has(id);
+          return expected.has(id) !== currentlyVisible;
+        });
+        if (visibilityChanged) { await done; return false; }
+      }
       if (session) {
         const previous = await request<Session | undefined>(tx.objectStore('sessions').get(session.id));
         if (previous && ['completed', 'interrupted'].includes(previous.status)) { await done; return false; }
         tx.objectStore('sessions').put(session);
       }
-      const owners = await readCardOwners(meta);
-      const kept = new Set(collection.cards.map(card => card.measurementId));
-      for (const id of owners.keys()) if (!kept.has(id)) owners.delete(id);
-      if (session && kept.has(session.id)) owners.set(session.id, cardOwner(session));
-      meta.put(owners, 'cardOwners');
       meta.put(collection, 'collection'); await done; return true;
     },
     async interrupted() {
@@ -220,8 +212,11 @@ export class WorkRepository {
   async session(id: string) { const value=await this.driver.session(id);return value&&this.visible(value)?value:null; }
   checkpoint(session: Session) { return this.driver.checkpoint(structuredClone(session)); }
   private async commitView(stored: Collection, visible: Collection, next: Collection, session?: Session) {
+    const view = this.owner && stored.cards.length
+      ? { owner: this.owner, visibleIds: visible.cards.map(card => card.measurementId) }
+      : undefined;
     if (stored.cards === visible.cards && stored.selectedId === visible.selectedId) {
-      return this.driver.compareAndSet(stored.revision, next, session);
+      return this.driver.compareAndSet(stored.revision, next, session, view);
     }
     // In a mixed-owner legacy database, keep hidden cards in their original positions.
     const before = new Set(visible.cards.map(card => card.measurementId));
@@ -233,7 +228,7 @@ export class WorkRepository {
     });
     cards.push(...next.cards.filter(card => !before.has(card.measurementId)));
     const selectedId = next.selectedId === visible.selectedId ? stored.selectedId : next.selectedId;
-    return this.driver.compareAndSet(stored.revision, { ...next, cards, selectedId }, session);
+    return this.driver.compareAndSet(stored.revision, { ...next, cards, selectedId }, session, view);
   }
   private async update(change: (value: Collection) => Collection) {
     for (let attempt = 0; attempt < 8; attempt++) {

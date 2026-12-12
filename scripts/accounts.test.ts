@@ -37,16 +37,26 @@ test('wire data is allowlisted; unknown tracking stays null and summary keeps ex
   expect(data.summary.focusMs).toBe(s.focusMs);expect(data.summary.validMs).toBe(s.validMs);expect(data.summary.goodMs).toBe(s.goodMs);
   expect(data.chunks[0].samples.some(v=>v.state==='untracked'&&v.score===null&&v.deviation===null)).toBe(true);
 });
-test('upgrades legacy mixed-owner cards on demand and reads one ownership map on later opens', async () => {
-  const opening = indexedDB.open('piiin-work-v1', 1);
+async function openV1Store(name: string) {
+  const opening = indexedDB.open(name, 1);
   opening.onupgradeneeded = () => {
     opening.result.createObjectStore('meta');
     opening.result.createObjectStore('sessions', { keyPath: 'id' }).createIndex('status', 'status');
   };
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+  return new Promise<IDBDatabase>((resolve, reject) => {
     opening.onsuccess = () => resolve(opening.result);
     opening.onerror = () => reject(opening.error);
   });
+}
+async function oldClientPut(db: IDBDatabase, session: ReturnType<typeof measurement>) {
+  const tx = db.transaction('sessions', 'readwrite');
+  tx.objectStore('sessions').put(session);
+  await new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error); });
+}
+test('a live v1 tab keeps saving while the new tab checks only card measurements in one transaction', async () => {
+  const db = await openV1Store('piiin-work-v1');
+  let versionChanged = false;
+  db.onversionchange = () => { versionChanged = true; db.close(); };
   const mine = measurement(), foreign = measurement(), unclaimed = measurement(), unrelated = measurement();
   mine.analysis = ticket;
   foreign.analysis = { ...ticket, ownerId: 'bob' };
@@ -56,15 +66,21 @@ test('upgrades legacy mixed-owner cards on demand and reads one ownership map on
   for (const session of [mine, foreign, unclaimed, unrelated]) seed.objectStore('sessions').put(session);
   seed.objectStore('meta').put({ ...EMPTY_COLLECTION, migrated: true, cards, selectedId: 'card-1' }, 'collection');
   await new Promise<void>((resolve, reject) => { seed.oncomplete = () => resolve(); seed.onerror = () => reject(seed.error); });
-  db.close();
-
   const driver = await openBrowserDriver();
+  expect(versionChanged).toBe(false);
+  const active = { ...unrelated, status: 'running' as const, endedAt: null };
+  await oldClientPut(db, active);
+  expect((await driver.session(active.id))?.status).toBe('running');
+  const oldReopened = await openV1Store('piiin-work-v1');
+  expect(oldReopened.version).toBe(1);
+  oldReopened.close();
+
   const alice = new WorkRepository(driver, true, 'alice');
   const bob = new WorkRepository(driver, true, 'bob');
-  const reads: { store: string; key: unknown }[] = [];
+  const reads: { store: string; key: unknown; tx: IDBTransaction }[] = [];
   const get = IDBObjectStore.prototype.get;
   const spy = spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (key) {
-    reads.push({ store: this.name, key });
+    reads.push({ store: this.name, key, tx: this.transaction as unknown as IDBTransaction });
     return get.call(this, key);
   });
   try {
@@ -72,12 +88,15 @@ test('upgrades legacy mixed-owner cards on demand and reads one ownership map on
     expect(reads.filter(read => read.store === 'sessions').map(read => read.key)).toEqual(cards.map(card => card.measurementId));
     reads.length = 0;
     expect((await bob.collection()).selectedId).toBe('card-1');
-    expect(reads).toEqual([{ store: 'meta', key: 'collection' }, { store: 'meta', key: 'cardOwners' }]);
+    const sessionReads = reads.filter(read => read.store === 'sessions');
+    expect(sessionReads.map(read => read.key)).toEqual(cards.map(card => card.measurementId));
+    expect(new Set(sessionReads.map(read => read.tx)).size).toBe(1);
+    expect(sessionReads[0].tx.mode).toBe('readonly');
 
     await alice.timer({ focusMinutes: 5, restMinutes: 0, cycles: 1 });
     expect((await driver.collection())?.cards).toEqual(cards);
     expect((await driver.collection())?.selectedId).toBe('card-1');
-    await alice.setAnalysis(unclaimed.id, ticket);
+    await oldClientPut(db, { ...unclaimed, analysis: ticket });
     expect((await bob.collection()).cards.map(card => card.characterId)).toEqual(['card-1', 'card-3']);
     await expect(bob.finish(mine, ['normal-nago'])).rejects.toThrow('他のアカウント');
     await alice.reset();
@@ -86,26 +105,29 @@ test('upgrades legacy mixed-owner cards on demand and reads one ownership map on
     expect((await driver.session(unrelated.id))?.id).toBe(unrelated.id);
   } finally {
     spy.mockRestore();
+    db.close();
   }
 });
 
 test('an owner claim during a collection edit preserves the newly private card', async () => {
+  const old = await openV1Store('piiin-work-v1-claim-during-reset');
   const driver = await openBrowserDriver('claim-during-reset');
   const alice = new WorkRepository(driver, false, 'alice');
   const bob = new WorkRepository(driver, false, 'bob');
   await alice.initialize();
   const first = await alice.finish(measurement(), ['normal-nago']);
   let claimPending = true;
-  const concurrent = new WorkRepository({ ...driver, async compareAndSet(revision, next, record) {
+  const concurrent = new WorkRepository({ ...driver, async compareAndSet(revision, next, record, view) {
     if (claimPending) {
       claimPending = false;
-      await bob.setAnalysis(first.session.id, { ...ticket, ownerId: 'bob' });
+      await oldClientPut(old, { ...first.session, analysis: { ...ticket, ownerId: 'bob' } });
     }
-    return driver.compareAndSet(revision, next, record);
+    return driver.compareAndSet(revision, next, record, view);
   } }, false, 'alice');
   const after = await concurrent.reset();
   expect(after.cards).toHaveLength(0);
   expect((await bob.collection()).cards.map(card => card.measurementId)).toEqual([first.session.id]);
+  old.close();
 });
 
 test('finish loads the collection once and checks developer access only for a selected reward', async () => {
