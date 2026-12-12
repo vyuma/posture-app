@@ -27,14 +27,14 @@
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.18",
     "@mediapipe/tasks-vision": "^0.10.34",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-process": "^2.3.1",
-    "@tauri-apps/plugin-updater": "^2.11.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "better-auth": "1.7.18",
     "canvas-confetti": "^1.9.4",
     "drizzle-orm": "0.45.4",
     "html-to-image": "^1.11.13",
-    "katex": "^0.16",
+    "katex": "^0.18.2",
     "lottie-web": "^5.13.0",
     "mediabunny": "^1.62.1",
     "qrcode": "^1.5.4",
@@ -45,9 +45,8 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-beta.v.12",
     "@cloudflare/workers-types": "5.20261108.1",
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/canvas-confetti": "^1.9.0",
-    "@types/katex": "^0.16.8",
     "@types/node": "26.6.6",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.8",
@@ -70,6 +69,7 @@
     "baseline-browser-mapping": "2.11.35",
     "nanoid": "3.3.20",
     "postcss": "8.5.32",
-    "source-map-js": "1.2.2"
+    "source-map-js": "1.2.2",
+    "ws": "8.23.0"
   }
 }
