@@ -6,17 +6,18 @@ import { initialAccounts, CONSENT_VERSION, type LocalAccounts, type AccountInfo 
 const browser=new Window({url:'https://example.test/app'});
 Object.assign(globalThis,{window:browser,document:browser.document,navigator:browser.navigator,location:browser.location,history:browser.history,IS_REACT_ACT_ENVIRONMENT:true});
 let local:LocalAccounts,remote:AccountInfo,failConsent=false,offline=false,locked=false,grants=0,failDelete=false,deletes=0;
+let expectedRemoteOwner: string | undefined;
 const active={active:true,version:CONSENT_VERSION,generation:1,grantedAt:'2026-11-08T00:00:00Z'};
 mock.module('../src/features/accounts/localAccounts',()=>({readAccounts:async()=>structuredClone(local),updateAccounts:async(fn:(s:LocalAccounts)=>void)=>{fn(local);local.revision++;return structuredClone(local);}}));
 mock.module('../src/features/work/measurementLock',()=>({acquireMeasurementLock:async()=>locked?null:()=>{}}));
 mock.module('../src/features/accounts/api',()=>({
   openAuthPage:async()=>{remote.user={id:'alice',name:'Alice'};},
   startLogin:async()=>{remote.user={id:'alice',name:'Alice'};},forgetNativeLogin:async()=>{},
-  accountRequest:async(path:string,method='GET',body?:Record<string,unknown>)=>{
+  accountRequest:async(path:string,method='GET',body?:Record<string,unknown>,owner?:string)=>{
     if(offline)throw new Error('offline');
     if(path==='/api/profile/skip'){remote.profile={...remote.profile!,surveyStatus:'skipped',ageYears:null,sexAtBirth:null};return {profile:remote.profile};}
     if(path==='/api/profile'&&method==='POST'){remote.profile={...remote.profile!,surveyStatus:'completed',ageYears:body?.ageYears as number|null,sexAtBirth:body?.sexAtBirth as null};return {profile:remote.profile};}
-    if(path==='/api/me')return structuredClone(remote);
+    if(path==='/api/me'){expectedRemoteOwner=owner;return structuredClone(remote);}
     if(path==='/api/consent'){if(failConsent)throw new Error('consent failed');if(method==='POST'){grants++;remote.consent={...active};}else remote.consent={...active,active:false,generation:2};return {consent:remote.consent};}
     if(path==='/api/account'){if(failDelete)throw new Error('reauthentication required');deletes++;remote.user=null;remote.consent=null;return {};}
     if(path==='/api/auth/sign-out'){remote.user=null;return {};}
@@ -66,6 +67,24 @@ test('measurement ownership blocks account changes',async()=>{
 test('authentication expiry preserves ownership and prior consent for offline measurements',async()=>{
   local.profiles.alice={space:'alice-local',consent:{...active}};local.ownerId='alice';
   await render();expect(local.ownerId).toBe('alice');expect(local.profiles.alice.consent?.active).toBe(true);expect(host.querySelector('dialog')).toBeNull();
+});
+
+test('the profile editor only receives the selected local owner’s remote profile', async () => {
+  local.ownerId = 'alice';
+  local.profiles.alice = { space: 'alice-local', consent: { ...active } };
+  remote.user = { id: 'bob', name: 'Bob' };
+  remote.profile = {
+    analysisId: 'bob-test', revision: 1, surveyStatus: 'completed', language: 'ja',
+    ageYears: 46, sexAtBirth: 'male', observedAt: null, sexSource: 'user', ageSource: 'user',
+  };
+
+  await render();
+  expect(expectedRemoteOwner).toBe('alice');
+  await act(() => api.openProfile());
+  expect(host.querySelector<HTMLInputElement>('.profile-form input')!.value).toBe('');
+  expect(host.querySelector<HTMLSelectElement>('.profile-form select')!.value).toBe('');
+  expect(api.info).toBeNull();
+  expect(api.state.ownerId).toBe('alice');
 });
 test('privacy controls stay accessible before consent and withdrawal logs out without deleting local records',async()=>{
   await render();await act(()=>api.login('google'));await click('プライバシー・データ管理');

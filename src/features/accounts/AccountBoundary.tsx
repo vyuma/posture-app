@@ -43,7 +43,9 @@ export function AccountBoundary({children}:{children:ReactNode}) {
           if(started!==epoch.current)return;
           apply(await updateAccounts(s=>{s.profiles[local.ownerId].consent=result.consent;s.profiles[local.ownerId].pendingStop=false;}));
         }
-        const remote=await accountRequest<AccountInfo>('/api/me');if(started!==epoch.current)return;
+        const expectedOwner = loginPending.current ? undefined : local.ownerId;
+        const remote = await accountRequest<AccountInfo>('/api/me', 'GET', undefined, expectedOwner);
+        if(started!==epoch.current)return;
         setInfo(remote);setStatus(oauthFailed.current?"ログインを完了できませんでした。記録は端末に残っています。再試行してください。":'');
         if(remote.user&&remote.user.id!==local.ownerId) {
           if(!loginPending.current)return;
@@ -102,9 +104,10 @@ export function AccountBoundary({children}:{children:ReactNode}) {
   async function consentAction(action:()=>Promise<void>){if(busy)return;setBusy(true);setStatus('');try{await action();}catch(e){setStatus(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
   if(!state||!checked)return <main className="work-app work-loading"><p role="status">{status||t("記録を読み込んでいます…")}</p>{status&&<button onClick={()=>void refresh()}>{t("再試行")}</button>}</main>;
   const profile=state.profiles[state.ownerId];
+  const ownerInfo = (info?.user?.id ?? 'guest') === state.ownerId ? info : null;
   const needsConsent=checked&&state.ownerId!=='guest'&&(!profile.consent?.active||profile.consent.version!==CONSENT_VERSION||!!profile.pendingStop);
-  const needsSurvey=!needsConsent&&checked&&state.ownerId!=='guest'&&info?.user?.id===state.ownerId&&info?.profile?.surveyStatus==='pending';
-  return <Context.Provider value={{state,info,status,choosingAccount:needsConsent||needsSurvey||editingProfile||!!privacy,homeRevision,openAuth,openProfile:()=>setEditingProfile(true),openPrivacy:action=>setPrivacy(action??'policy'),refresh,login,logout,participate,erase}}>
+  const needsSurvey=!needsConsent&&checked&&state.ownerId!=='guest'&&ownerInfo?.profile?.surveyStatus==='pending';
+  return <Context.Provider value={{state,info:ownerInfo,status,choosingAccount:needsConsent||needsSurvey||editingProfile||!!privacy,homeRevision,openAuth,openProfile:()=>setEditingProfile(true),openPrivacy:action=>setPrivacy(action??'policy'),refresh,login,logout,participate,erase}}>
     <div key={`${state.ownerId}:${profile.space}`}>{children}</div>
     {needsConsent&&!privacy&&<Dialog title={t("分析への参加")} className="account-consent-dialog" dismissible={false} onClose={()=>{}}>
       <h2>{t("分析への参加")}</h2><p className="account-consent-identity">{profile.name??t("ログイン済み")}</p>
