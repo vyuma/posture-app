@@ -63,6 +63,7 @@ pub fn run() {
             commands::account_auth::account_forget,
             commands::account_auth::account_open_settings,
             commands::timelapse_commands::timelapse_store,
+            commands::timelapse_commands::timelapse_write,
             commands::work_widget_commands::work_widget_update,
             commands::work_widget_commands::work_widget_get,
             commands::work_widget_commands::work_widget_compact,

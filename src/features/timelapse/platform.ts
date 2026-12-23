@@ -1,6 +1,7 @@
 import { activeSpace, scopedDatabase } from '../accounts/localScope';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { openBrowserTimelapse, type TimelapseStore } from './storage';
+import { MEDIA_CHUNK_BYTES } from './writeMediaChunk';
 function makeNativeStore(qa = false, space = activeSpace()): TimelapseStore {
 const call = <T>(operation: string, payload?: unknown) => invoke<T>('timelapse_store', { operation, payload: payload ?? null, qa, space });
 return {
@@ -9,10 +10,16 @@ return {
     await call('create', { name, epoch }); let position = 0, closed = false;
     return { async write(data, at = position) {
       if (closed) throw new Error('動画ファイルは閉じられています');
-      for (let offset = 0; offset < data.length; offset += 512 * 1024) {
-        const part = data.subarray(offset, offset + 512 * 1024); let binary = '';
-        for (let index = 0; index < part.length; index += 8192) binary += String.fromCharCode(...part.subarray(index, index + 8192));
-        await call('write', { name, epoch, position: at + offset, data: btoa(binary) });
+      for (let offset = 0; offset < data.length; offset += MEDIA_CHUNK_BYTES) {
+        await invoke('timelapse_write', data.subarray(offset, offset + MEDIA_CHUNK_BYTES), {
+          headers: {
+            'x-piiin-name': name,
+            'x-piiin-position': String(at + offset),
+            'x-piiin-epoch': String(epoch),
+            'x-piiin-space': space,
+            'x-piiin-qa': String(qa),
+          },
+        });
       }
       position = at + data.length;
     }, async close() { closed = true; }, async abort() { closed = true; } };

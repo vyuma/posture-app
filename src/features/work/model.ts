@@ -56,7 +56,7 @@ export function goodRatio(session: Pick<Session, 'validMs' | 'goodMs'> & Partial
 export function timerValid(timer: TimerSettings) {
   return Number.isInteger(timer.focusMinutes) && timer.focusMinutes >= 1 && timer.focusMinutes <= TIMER_MAX.focusMinutes
     && (timer.cycles === 1 ? timer.restMinutes === 0 : Number.isInteger(timer.restMinutes) && timer.restMinutes >= 1 && timer.restMinutes <= TIMER_MAX.restMinutes)
-    && Number.isInteger(timer.cycles) && timer.cycles >= 1 && timer.cycles <= 12;
+    && Number.isInteger(timer.cycles) && timer.cycles >= 1 && timer.cycles <= TIMER_MAX.cycles;
 }
 export function createSession(id: string, settings: TimerSettings, generation: number, baseline: Baseline, now = Date.now()): Session {
   settings = normalizeTimer(settings);

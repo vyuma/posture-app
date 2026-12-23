@@ -31,6 +31,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test:accounts
       - run: npm run test:server
+      - run: bun test scripts/apple-secret.test.ts
+      - run: node --test scripts/export-analysis.test.mjs scripts/release-version.test.mjs
       - run: bun test scripts/head-tilt-posture.test.ts scripts/landmark-loss.test.ts scripts/work-session.test.ts scripts/timelapse-pet-layout.test.ts scripts/widget-drag.test.ts
       - name: Verify posture, language, and timelapse regressions
         run: |

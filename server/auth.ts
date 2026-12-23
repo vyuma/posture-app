@@ -4,21 +4,29 @@ import { bearer } from 'better-auth/plugins/bearer';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { drizzle } from 'drizzle-orm/d1';
 import { decryptOAuthToken } from 'better-auth/oauth2';
+import { importPKCS8, SignJWT } from 'jose';
 import * as schema from './schema';
 import type { Env } from './env';
 import { HttpError } from './http';
 import { sendAuthMail } from './mail';
 
 export { CONSENT_VERSION } from '../shared/account';
-const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
 export async function appleSecret(env: Env) {
   if (!env.APPLE_PRIVATE_KEY || !env.APPLE_TEAM_ID || !env.APPLE_KEY_ID || !env.APPLE_CLIENT_ID) return undefined;
-  const pem = env.APPLE_PRIVATE_KEY.replace(/-----[^-]+-----/g,'').replace(/\s/g,'');
-  const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), c => c.charCodeAt(0)), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-  const now = Math.floor(Date.now()/1000);
-  const encoded = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)));
-  const body = `${encoded({ alg: 'ES256', kid: env.APPLE_KEY_ID })}.${encoded({ iss: env.APPLE_TEAM_ID, iat: now, exp: now + 3600, aud: 'https://appleid.apple.com', sub: env.APPLE_CLIENT_ID })}`;
-  return `${body}.${base64url(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(body))))}`;
+  // Existing Worker secrets can contain either the full PEM or just its base64 body.
+  const secret = env.APPLE_PRIVATE_KEY.trim();
+  const pem = secret.startsWith('-----BEGIN PRIVATE KEY-----')
+    ? secret : `-----BEGIN PRIVATE KEY-----\n${secret}\n-----END PRIVATE KEY-----`;
+  const key = await importPKCS8(pem, 'ES256');
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT()
+    .setProtectedHeader({ alg: 'ES256', kid: env.APPLE_KEY_ID })
+    .setIssuer(env.APPLE_TEAM_ID)
+    .setAudience('https://appleid.apple.com')
+    .setSubject(env.APPLE_CLIENT_ID)
+    .setIssuedAt(now)
+    .setExpirationTime(now + 3600)
+    .sign(key);
 }
 export async function createAuth(env: Env, onMailError?: (error: unknown) => void) {
   if (!env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32) throw new HttpError(503, 'ログインの準備中です。ログインせずに利用できます。');

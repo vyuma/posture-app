@@ -1,4 +1,5 @@
 import { relativeHeadYaw } from './judgment';
+import { median } from './utils/math';
 /** Calibrated observations for dialogue. Head tilt also informs the bad/good decision; weighted score stays separate. */
 export type Reason = 'faceNear' | 'headForward' | 'headTilt' | 'bodyTilt' | 'headShift' | 'headPitch' | 'shoulderTilt' | 'headTurn' | 'headShoulderAngle' | 'headShoulderDistance' | 'neckAngle' | 'earShoulderBalance' | 'faceScale';
 export type Direction = 'left' | 'right' | 'up' | 'down' | 'forward' | 'backward';
@@ -15,7 +16,6 @@ export const FEEDBACK_SPEC = { headTiltDeg: 12, bodyTiltDeg: 10, forwardRatio: .
 export type FeedbackBaseline = { version: 1 | 2; camera: string; values: Partial<Record<Key, { median: number; mad: number } | null>> };
 export type FeedbackObservation = { causes?: Reason[]; headYawDeg?: number | null; epoch: number; evidence: Evidence; directions?: Directions; baselineReady: boolean; available: boolean };
 const keys: Key[] = ['ear', 'eye', 'shoulder', 'yaw', 'earRoll', 'eyeRoll', 'bodyRoll', 'forward', 'facingX', 'facingZ', 'forwardAligned', 'forwardUpper', 'headSide', 'bodySide', 'shift', 'pitch', 'shoulderSide', 'turn'];
-const median = (values: number[]) => { const v = [...values].sort((a, b) => a - b); return (v[Math.floor((v.length - 1) / 2)] + v[Math.floor(v.length / 2)]) / 2; };
 const point = (points: Landmark[] | null, index: number) => {
   const p = points?.[index];
   return p && [p.x, p.y, p.z, p.visibility].every(v => typeof v === 'number' && Number.isFinite(v)) && p.visibility! >= .7 ? p : null;
@@ -126,8 +126,9 @@ export class FeedbackObserver {
     if (ready && !this.baseline && this.samples.length >= 12) {
       const values = Object.fromEntries(keys.map(k => {
         const v = this.samples.map(s => s[k]).filter((n): n is number => n !== null && Number.isFinite(n));
+        if (v.length < 12) return [k, null];
         const med = median(v);
-        return [k, v.length >= 12 ? { median: med, mad: median(v.map(n => Math.abs(n - med))) } : null];
+        return [k, { median: med, mad: median(v.map(n => Math.abs(n - med))) }];
       })) as FeedbackBaseline['values'];
       this.baseline = { version: 2, camera: key, values }; this.samples = [];
     }

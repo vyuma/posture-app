@@ -1,10 +1,11 @@
 import { t, useAppLanguage } from "../../i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import {
   BUILTIN_SOUND_OPTIONS,
   type SoundSettings,
 } from "../types/soundSettings";
+import { ModalDialog } from "../../work/Dialog";
 import "./SoundSettingsDialog.css";
 
 type SoundSettingsDialogProps = {
@@ -33,17 +34,6 @@ export function SoundSettingsDialog({
 }: SoundSettingsDialogProps) {
   useAppLanguage();
   const [uploadError, setUploadError] = useState("");
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const options = useMemo(() => {
     const merged = [...BUILTIN_SOUND_OPTIONS, ...settings.customSounds];
@@ -90,14 +80,8 @@ export function SoundSettingsDialog({
   };
 
   return (
-    <div className="sound-overlay" onClick={onClose} role="presentation">
-      <section
-        className="sound-dialog"
-        onClick={(event) => event.stopPropagation()}
-        aria-modal="true"
-        role="dialog"
-        aria-label={t("サウンド設定")}
-      >
+    <ModalDialog className="sound-overlay" aria-label={t("サウンド設定")} onClose={onClose}>
+      <section className="sound-dialog">
         <div className="sound-dialog-header">
           <div>
             <p className="sound-eyebrow">{t("通知サウンド")}</p>
@@ -172,6 +156,6 @@ export function SoundSettingsDialog({
           </div>
         </div>
       </section>
-    </div>
+    </ModalDialog>
   );
 }

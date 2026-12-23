@@ -135,6 +135,26 @@ test('zero observation exports null ratios and partial uploads remain explicitly
   const row=exported.records.find(r=>r.measurementId==='unobserved');
   assert.equal(row.complete,false);assert.equal(row.appGoodRatio,null);assert.equal(row.goodObservedRatio,null);assert.equal(row.observableRatio,0);
 });
+test('exports compare instants across offsets and include only the start of a half-open interval',async()=>{
+  const {consent}=await ok(await call('/api/consent','POST',{version:'2026-11-09-v2',agree:true,adult:true}));
+  for (const [id,startedAt] of [
+    ['before','2026-02-01T00:14:59.999Z'],
+    ['at-start','2026-02-01T09:15:00+09:00'],
+    ['same-time','2026-02-01T00:15:00.000Z'],
+    ['negative-offset','2026-01-31T19:59:59.999-05:00'],
+    ['at-end','2026-02-01T01:00:00Z'],
+  ]) {
+    const endedAt = new Date(Date.parse(startedAt) + 2000).toISOString();
+    await ok(await call('/api/measurements','POST',{...makeSummary(id,consent.generation),startedAt,endedAt}));
+    await ok(await call(`/api/measurements/${id}/0?generation=${consent.generation}`,'POST',chunk));
+  }
+  for (const view of ['summaries','series']) {
+    const query = new URLSearchParams({view,from:'2026-02-01T00:15:00Z',to:'2026-02-01T10:00:00+09:00'});
+    const data = await ok(await call('/api/operator/export?'+query,'GET',undefined,null,{Authorization:'Bearer local-export-test-token'}));
+    assert.deepEqual([...new Set(data.records.map(r=>r.measurementId))],['at-start','same-time','negative-offset']);
+    assert.equal(data.records[0].startedAt,'2026-02-01T09:15:00+09:00');
+  }
+});
 test('revocation invalidates queued generations; manual resend never duplicates completed records',async()=>{
   await ok(await call('/api/consent','DELETE'));
   await ok(await call('/api/measurements','POST',makeSummary('stopped')),409);

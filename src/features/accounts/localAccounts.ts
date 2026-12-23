@@ -1,9 +1,25 @@
 import { isTauri, invoke } from '@tauri-apps/api/core';
+import { idbRequest as request, transactionDone } from '../../lib/indexedDb';
 import { initialAccounts, type LocalAccounts } from './types';
-const request = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
 let database: Promise<IDBDatabase> | undefined;
 function db() {
-  return database ??= (async () => { const r = indexedDB.open('piiin-accounts-v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('state'); return request(r); })();
+  if (database) return database;
+  const pending: Promise<IDBDatabase> = (async () => {
+    const opening = indexedDB.open('piiin-accounts-v1', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('state');
+    const connection = await request(opening);
+    connection.onversionchange = () => { connection.close(); forget(); };
+    connection.onclose = forget;
+    return connection;
+  })().catch(error => {
+    forget();
+    throw error;
+  });
+  function forget() {
+    if (database === pending) database = undefined;
+  }
+  database = pending;
+  return pending;
 }
 export async function readAccounts(): Promise<LocalAccounts> {
   const value = isTauri() ? await invoke<LocalAccounts | null>('account_local_state', {}) : await request<LocalAccounts | undefined>((await db()).transaction('state').objectStore('state').get('accounts'));
@@ -15,7 +31,7 @@ export async function readAccounts(): Promise<LocalAccounts> {
 async function compareAccounts(revision: number | null, value: LocalAccounts): Promise<boolean> {
   if (isTauri()) return invoke('account_local_state', { revision, value });
   const tx = (await db()).transaction('state', 'readwrite');
-  const done = new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error); });
+  const done = transactionDone(tx);
   const store = tx.objectStore('state'), current = await request<LocalAccounts | undefined>(store.get('accounts'));
   if ((current?.revision ?? null) !== revision) { await done; return false; }
   store.put(value, 'accounts'); await done; return true;

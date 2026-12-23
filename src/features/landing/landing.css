@@ -749,11 +749,25 @@ body.lp-document #root {
 .lp-download-backdrop {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: inherit;
   z-index: 5000;
-  display: grid;
   place-items: center;
   padding: 20px;
   overflow-y: auto;
+  background: transparent;
+}
+
+.lp-download-backdrop[open] {
+  display: grid;
+}
+
+.lp-download-backdrop::backdrop {
   background: rgba(20, 42, 52, 0.58);
   backdrop-filter: blur(8px);
 }

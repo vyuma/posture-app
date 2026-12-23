@@ -1,3 +1,4 @@
+import { idbRequest as req, transactionDone } from '../../lib/indexedDb';
 import { mediaGeneration } from "./mediaGeneration";
 import type { Clip } from './model';
 export type MediaWriter = { write(data: Uint8Array, position?: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
@@ -27,8 +28,7 @@ export interface TimelapseStore {
   deliver(name: string, mime: string, share: boolean): Promise<string>;
   releaseExport(name: string): Promise<void>;
 }
-const req = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
-const done = (tx: IDBTransaction) => new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('保存に失敗しました')); });
+const done = (tx: IDBTransaction) => transactionDone(tx, '保存に失敗しました');
 const safe = (name: string) => { if (!/^[a-zA-Z0-9_-]+\.(mp4|webm)$/.test(name)) throw new Error('Invalid video name'); return name; };
 const browserStores = new Map<string, Promise<TimelapseStore>>();
 export function openBrowserTimelapse(namespace = 'piiin-timelapse'): Promise<TimelapseStore> {

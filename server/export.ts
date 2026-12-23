@@ -45,8 +45,10 @@ export async function exportMeasurements(env:Env,request:Request) {
   const join=series?'JOIN chunks c ON c.user_id=m.user_id AND c.measurement_id=m.id AND c.generation=m.generation':'';
   const rowid=series?'c.rowid':'m.rowid';
   const selectedUser=version==='2'&&user?(await env.DB.prepare('SELECT user_id FROM analysis_profiles WHERE analysis_id=?').bind(user).first<{user_id:string}>())?.user_id??'__unknown__':user;
+  // Stored ISO timestamps retain their original offsets. Compare instants in [from, to).
   const rows=await env.DB.prepare(`SELECT ${select} FROM measurements m ${join} WHERE ${rowid}>? AND m.expires_at>? AND (? IS NULL OR m.user_id=?)
-    AND (? IS NULL OR json_extract(m.summary,'$.startedAt')>=?) AND (? IS NULL OR json_extract(m.summary,'$.startedAt')<?)
+    AND (? IS NULL OR julianday(json_extract(m.summary,'$.startedAt')) >= julianday(?))
+    AND (? IS NULL OR julianday(json_extract(m.summary,'$.startedAt')) < julianday(?))
     AND (? IS NULL OR json_extract(m.summary,'$.platform')=?) ORDER BY ${rowid} LIMIT ?`)
     .bind(cursor,Date.now(),selectedUser,selectedUser,from,from?new Date(from).toISOString():null,to,to?new Date(to).toISOString():null,platform,platform,limit)
     .all<{cursor:number;user_id:string;id:string;summary:string;received_at:number;expires_at:number;completed_at:number|null;number?:number;object_key?:string}>();

@@ -5,7 +5,7 @@ import type {
   PostureEngineState,
   PostureFeatures,
 } from "./engine.types";
-import { isFiniteNumber } from "./utils/math";
+import { isFiniteNumber, median } from "./utils/math";
 
 export function remainingWarmupMs(startMs: number, nowMs: number) {
   return Math.max(0, POSTURE_SPEC.warmupMs - Math.max(0, nowMs - startMs));
@@ -71,9 +71,9 @@ export function buildBaseline(
 
   for (const key of FEATURE_KEYS) {
     const list = samples[key];
-    const center = list.length > 0 ? median(list) : 0;
+    const center = median(list);
     const absDiffs = list.map((value) => Math.abs(value - center));
-    const mad = absDiffs.length > 0 ? median(absDiffs) : 0;
+    const mad = median(absDiffs);
     baseline[key] = {
       median: center,
       mad,
@@ -83,19 +83,4 @@ export function buildBaseline(
   }
 
   return baseline;
-}
-
-function median(values: number[]) {
-  if (values.length === 0) {
-    return 0;
-  }
-
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-
-  if (sorted.length % 2 === 0) {
-    return (sorted[middle - 1] + sorted[middle]) / 2;
-  }
-
-  return sorted[middle];
 }

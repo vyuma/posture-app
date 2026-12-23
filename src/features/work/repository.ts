@@ -1,3 +1,4 @@
+import { idbRequest as request, transactionDone } from '../../lib/indexedDb';
 import { scopedDatabase } from '../accounts/localScope';
 import type { AnalysisTicket } from '../accounts/types';
 import { normalizeCharacterId } from '../characters/characterIds';
@@ -14,10 +15,6 @@ export interface WorkDriver {
   interrupted(): Promise<Session[]>;
   list?(): Promise<Session[]>;
   setAnalysis?(id: string, analysis: AnalysisTicket): Promise<void>;
-}
-const request = <T>(value: IDBRequest<T>) => new Promise<T>((resolve, reject) => { value.onsuccess = () => resolve(value.result); value.onerror = () => reject(value.error); });
-function transactionDone(tx: IDBTransaction) {
-  return new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error ?? new Error('保存が中断されました')); });
 }
 // null includes orphan cards and unclaimed sessions. A malformed ownership ticket stays private.
 function cardOwner(session?: Session): string | null | false {

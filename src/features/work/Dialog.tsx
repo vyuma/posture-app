@@ -1,7 +1,11 @@
 import { t, useAppLanguage } from "../i18n";
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
-export function Dialog({ title, onClose, children, className = '', dismissible = true }: { title: string; onClose: () => void; children: ReactNode; className?: string; dismissible?: boolean }) {
-  useAppLanguage();
+import { useLayoutEffect, useRef, type DialogHTMLAttributes, type ReactNode } from 'react';
+type ModalDialogProps = Pick<DialogHTMLAttributes<HTMLDialogElement>, 'className' | 'children' | 'aria-label' | 'aria-labelledby'> & {
+  onClose: () => void;
+  dismissible?: boolean;
+};
+
+export function ModalDialog({ onClose, dismissible = true, children, ...attributes }: ModalDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -11,8 +15,37 @@ export function Dialog({ title, onClose, children, className = '', dismissible =
     dialog?.showModal();
     return () => { dialog?.close(); if (returnFocus.current?.isConnected) returnFocus.current.focus(); };
   }, []);
-  return <dialog ref={ref} className={`work-dialog ${className}`} aria-label={title} onKeyDownCapture={event => { if (!dismissible && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); } }} onCancel={event => { event.preventDefault(); if (dismissible) onClose(); }} onClick={event => { if (dismissible && event.target === event.currentTarget) onClose(); }}>
-    {dismissible && <button className="work-close" aria-label={t("閉じる")} onClick={onClose}><Icon name="close" /></button>}{children}</dialog>;
+  return (
+    <dialog
+      ref={ref}
+      {...attributes}
+      onKeyDownCapture={event => {
+        if (!dismissible && event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      onCancel={event => {
+        event.preventDefault();
+        if (dismissible) onClose();
+      }}
+      onClick={event => {
+        if (dismissible && event.target === event.currentTarget) onClose();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+export function Dialog({ title, onClose, children, className = '', dismissible = true }: { title: string; onClose: () => void; children: ReactNode; className?: string; dismissible?: boolean }) {
+  useAppLanguage();
+  return (
+    <ModalDialog className={`work-dialog ${className}`} aria-label={title} onClose={onClose} dismissible={dismissible}>
+      {dismissible && <button className="work-close" aria-label={t("閉じる")} onClick={onClose}><Icon name="close" /></button>}
+      {children}
+    </ModalDialog>
+  );
 }
 export function Icon({ name }: { name: 'close' | 'play' | 'pause' | 'stop' | 'down' | 'up' | 'sound' | 'sort' | 'download' }) {
   useAppLanguage();
