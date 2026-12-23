@@ -18,6 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 default = ["direct-distribution"]
 direct-distribution = ["dep:tauri-plugin-updater", "dep:tauri-plugin-process", "tauri/macos-private-api"]
 mac-app-store = []
+mac-store-tester = ["mac-app-store"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

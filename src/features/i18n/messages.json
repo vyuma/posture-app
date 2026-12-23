@@ -1,4 +1,8 @@
 {
+  "Mac App Storeの一般公開版では、分析への参加・測定記録の送信・アンケートの機能は提供しません。別の配布版で同意した場合や送信待ちの記録がある場合も、一般公開版から分析データは送信されません。ログインやアカウントの管理には通信が必要です。": {
+    "ko": "Mac App Store 정식 버전에서는 분석 참여, 측정 기록 전송, 설문 기능을 제공하지 않습니다. 다른 버전에서 동의했거나 전송 대기 중인 기록이 있어도 정식 버전에서는 분석 데이터를 전송하지 않습니다. 로그인과 계정 관리에는 네트워크 연결이 필요합니다.",
+    "en": "The public Mac App Store release does not offer analytics enrollment, measurement uploads or surveys. It does not send analysis data, even if you opted in on another version or have pending uploads. Sign-in and account management require a network connection."
+  },
   "完了": {
     "ko": "완료",
     "en": "Done"
@@ -1699,9 +1703,9 @@
     "ko": "개인정보 변경 확인",
     "en": "Confirm personal data changes"
   },
-  "同意を撤回して自動送信を停止し、ログアウトします。保存済みの分析データは削除されません。次回ログイン時は再度同意を確認します。": {
-    "ko": "동의를 철회하고 자동 전송을 중단한 뒤 로그아웃합니다. 이미 저장된 분석 데이터는 삭제되지 않습니다. 다음 로그인 시 동의를 다시 확인합니다.",
-    "en": "This withdraws consent, stops automatic uploads, and signs you out. Analysis data already stored will remain. You'll be asked for consent when you next sign in."
+  "同意を撤回し、分析用の送信を停止します。保存済みの分析データは削除されません。": {
+    "ko": "동의를 철회하고 분석용 데이터 전송을 중단합니다. 이미 저장된 분석 데이터는 삭제되지 않습니다.",
+    "en": "Withdrawing consent stops analysis uploads. Previously saved analysis data is retained."
   },
   "ログイン方法・セッション・サーバーの分析データを削除します。取り消せません。削除には直前の再ログインが必要です。": {
     "ko": "로그인 수단·세션·서버의 분석 데이터를 삭제합니다. 되돌릴 수 없습니다. 삭제하려면 직전에 다시 로그인해야 합니다.",
@@ -1711,9 +1715,9 @@
     "ko": "이 기기의 로컬 기록은 유지됩니다.",
     "en": "Local records on this device will remain."
   },
-  "参加をやめてログアウト": {
-    "ko": "참여 중단 후 로그아웃",
-    "en": "Stop participating and sign out"
+  "参加をやめる": {
+    "ko": "참여 중단",
+    "en": "Stop participating"
   },
   "削除を実行する": {
     "ko": "삭제하기",
@@ -1899,9 +1903,9 @@
     "ko": "최대 24개월 보관합니다. 영상·관절 좌표는 전송하지 않습니다. 과거 기록은 선택한 경우에만 전송합니다.",
     "en": "Data is kept for up to 24 months. Video and joint coordinates are not uploaded. Past records are uploaded only when you select them."
   },
-  "同意は次回も有効です。設定から参加の取りやめ・アカウント削除ができます。ログアウト後も測定できます。": {
-    "ko": "동의는 다음 로그인에도 유지됩니다. 설정에서 참여를 중단하거나 계정을 삭제할 수 있습니다. 로그아웃 후에도 측정할 수 있습니다.",
-    "en": "Your consent remains valid for future sign-ins. You can stop participating or delete your account in Settings. You can keep tracking while signed out."
+  "参加は任意です。参加しなくても記録やコレクションを利用できます。同意は次回も有効で、設定からいつでも撤回できます。": {
+    "ko": "참여는 선택 사항입니다. 참여하지 않아도 기록과 컬렉션을 이용할 수 있습니다. 동의는 다음 로그인에도 유지되며 설정에서 언제든 철회할 수 있습니다.",
+    "en": "Participation is optional. You can access your records and collection either way. Your choice carries over to future sign-ins. You can withdraw consent at any time in Settings."
   },
   "年齢（満年齢）": {
     "ko": "나이 (만 나이)",
@@ -2087,9 +2091,9 @@
     "ko": "개인정보 처리방침",
     "en": "Privacy policy"
   },
-  "更新日：2026年11月8日": {
-    "ko": "업데이트: 2026년 11월 8일",
-    "en": "Updated: November 8, 2026"
+  "更新日：2026年12月23日": {
+    "ko": "업데이트 2026년 12월 23일",
+    "en": "Updated December 23, 2026"
   },
   "PiiiNの運営者 Kyoung は、ウェブ版およびデスクトップ版で扱う情報について、以下のとおり説明します。お問い合わせは piiin.contact@gmail.com で受け付けます。": {
     "ko": "PiiiN 운영자 Kyoung은 웹·데스크톱 버전에서 처리하는 정보를 아래와 같이 안내합니다. 문의는 piiin.contact@gmail.com으로 접수합니다.",
@@ -2127,13 +2131,13 @@
     "ko": "선택적 로그인과 분석 참여",
     "en": "Optional sign-in and analysis participation"
   },
-  "メールアドレスとパスワード、GoogleまたはAppleでログインできます。ログインせずに全機能を利用できます。ログインには提供者のアカウント識別子、提供された名前・メールアドレスなどを使用します。同じメールアドレスだけで別のログイン方法を統合しません。": {
-    "ko": "이메일·비밀번호, Google 또는 Apple로 로그인할 수 있습니다. 로그인 없이도 모든 기능을 사용할 수 있습니다. 로그인에는 제공자의 계정 식별자와 제공된 이름·이메일 등을 사용합니다. 이메일 주소가 같다는 이유만으로 다른 로그인 수단을 통합하지 않습니다.",
-    "en": "You can sign in with email and password, Google, or Apple. All features are available without signing in. Sign-in uses the provider's account identifier and any supplied name and email address. Different sign-in methods are not merged solely because their email addresses match."
+  "メールアドレスとパスワード、GoogleまたはAppleでログインできます。姿勢測定や記録・コレクションの利用にログインは不要です。ログインには提供者のアカウント識別子、提供された名前・メールアドレスなどを使用します。同じメールアドレスだけで別のログイン方法を統合しません。": {
+    "ko": "이메일·비밀번호, Google 또는 Apple로 로그인할 수 있습니다. 로그인 없이도 자세 측정과 기록·컬렉션을 이용할 수 있습니다. 로그인에는 제공자의 계정 식별자와 제공된 이름·이메일 등을 사용합니다. 이메일 주소가 같다는 이유만으로 다른 로그인 수단을 통합하지 않습니다.",
+    "en": "You can sign in with email and password, Google, or Apple. You can measure posture, view records and use the collection without signing in. Sign-in uses the provider's account identifier and any supplied name and email address. Different sign-in methods are not merged solely because their email addresses match."
   },
-  "分析への参加は満18歳以上の方が対象です。ログイン後の画面で成人であることと収集項目・目的・保存期間に同意した場合だけ、今後の測定を分析用に送信します。同意は次回のログインにも引き継ぎます。参加しない場合はログアウトして、既存の機能をそのまま利用できます。利用の継続と、よい姿勢を維持する習慣の変化を調べるため、測定ID・日時・時間帯、端末・配布版・アプリ版・無作為なインストールID、集中・有効測定・よい姿勢の時間、タイマー設定・完了状態、約1秒ごとのスコア・偏差・認識状態、休止・再登録・追跡失敗などのイベント、判定・同意の版を保存します。映像・タイムラプス・関節座標は送信しません。医学的な改善や原因の診断には使用しません。": {
-    "ko": "분석 참여는 만 18세 이상을 대상으로 합니다. 로그인 후 성인 여부와 수집 항목·목적·보관 기간에 동의한 경우에만 이후 측정 기록을 분석용으로 전송합니다. 동의는 다음 로그인에도 유지됩니다. 참여하지 않으려면 로그아웃하여 기존 기능을 그대로 이용할 수 있습니다. 지속적인 사용과 좋은 자세를 유지하는 습관의 변화를 살펴보기 위해 측정 ID·일시·시간대, 기기·배포판·앱 버전·무작위 설치 ID, 집중·유효 측정·좋은 자세 시간, 타이머 설정·완료 상태, 약 1초 간격 점수·편차·인식 상태, 일시정지·재등록·추적 실패 등의 이벤트, 판정·동의 버전을 저장합니다. 영상·타임랩스·관절 좌표는 전송하지 않습니다. 의학적 개선이나 원인 진단에 사용하지 않습니다.",
-    "en": "Analysis participation is limited to adults aged 18 or older. Future sessions are uploaded for analysis only after you confirm adulthood and consent to the data, purpose, and retention period shown after sign-in. Consent carries over to later sign-ins. If you do not wish to participate, sign out and continue using the existing features. To study continued use and changes in posture habits, we store session IDs, dates, time zones, device, distribution and app versions, random installation IDs, focus, valid tracking and good posture durations, timer settings and completion status, scores, deviations and recognition states at roughly one-second intervals, events such as pauses, recalibration and tracking failures, and assessment and consent versions. Video, timelapses, and joint coordinates are not uploaded. The data is not used to diagnose medical improvement or causes."
+  "分析への参加は満18歳以上の方が対象です。ログイン後の画面で成人であることと収集項目・目的・保存期間に同意した場合だけ、今後の測定を分析用に送信します。同意は次回のログインにも引き継ぎます。参加しなくても、ログインしたままこの端末の記録やコレクションを利用できます。利用の継続と、よい姿勢を維持する習慣の変化を調べるため、測定ID・日時・時間帯、端末・配布版・アプリ版・無作為なインストールID、集中・有効測定・よい姿勢の時間、タイマー設定・完了状態、約1秒ごとのスコア・偏差・認識状態、休止・再登録・追跡失敗などのイベント、判定・同意の版を保存します。映像・タイムラプス・関節座標は送信しません。医学的な改善や原因の診断には使用しません。": {
+    "ko": "분석 참여는 만 18세 이상을 대상으로 합니다. 로그인 후 성인 여부와 수집 항목·목적·보관 기간에 동의한 경우에만 이후 측정 기록을 분석용으로 전송합니다. 동의는 다음 로그인에도 유지됩니다. 참여하지 않아도 로그인한 상태로 이 기기의 기록과 컬렉션을 이용할 수 있습니다. 지속적인 사용과 좋은 자세를 유지하는 습관의 변화를 살펴보기 위해 측정 ID·일시·시간대, 기기·배포판·앱 버전·무작위 설치 ID, 집중·유효 측정·좋은 자세 시간, 타이머 설정·완료 상태, 약 1초 간격 점수·편차·인식 상태, 일시정지·재등록·추적 실패 등의 이벤트, 판정·동의 버전을 저장합니다. 영상·타임랩스·관절 좌표는 전송하지 않습니다. 의학적 개선이나 원인 진단에 사용하지 않습니다.",
+    "en": "Analysis participation is limited to adults aged 18 or older. Future sessions are uploaded for analysis only after you confirm adulthood and consent to the data, purpose, and retention period shown after sign-in. Consent carries over to later sign-ins. You can stay signed in and access your records and collection on this device without participating. To study continued use and changes in posture habits, we store session IDs, dates, time zones, device, distribution and app versions, random installation IDs, focus, valid tracking and good posture durations, timer settings and completion status, scores, deviations and recognition states at roughly one-second intervals, events such as pauses, recalibration and tracking failures, and assessment and consent versions. Video, timelapses, and joint coordinates are not uploaded. The data is not used to diagnose medical improvement or causes."
   },
   "過去の記録は自動送信しません。現在のアカウントか未帰属の記録を利用者が選び、自分の記録であることと送信への同意を確認した場合に送信します。認証切れ・オフライン中は元のアカウントに属する記録として端末で待機し、同じアカウントでの再接続後に再開します。明示的なログアウト後はゲスト記録になります。": {
     "ko": "과거 기록은 자동 전송하지 않습니다. 사용자가 현재 계정 또는 미귀속 기록을 선택하고 본인의 기록임과 전송 동의를 확인한 경우에 전송합니다. 인증 만료·오프라인 중에는 원래 계정 소유 기록으로 기기에서 대기하며, 같은 계정으로 다시 연결하면 전송을 재개합니다. 명시적으로 로그아웃한 뒤에는 게스트 기록이 됩니다.",
@@ -2155,9 +2159,9 @@
     "ko": "측정 데이터는 최초 서버 수신일부터 최대 24개월, 추가 프로필 이력은 조회일부터 최대 24개월 보관합니다. 재전송으로 기한을 연장하지 않습니다. 일반적인 운영자 분석 출력에는 이름·이메일 대신 분석용 ID를 사용합니다.",
     "en": "Session data is retained for up to 24 months from its first receipt by the server; additional profile history for up to 24 months from retrieval. Reuploads do not extend these periods. Standard operator analysis exports use an analysis ID instead of names and email addresses."
   },
-  "設定のアカウント欄にある「分析への参加をやめる」から同意を撤回し、ログアウトできます。撤回後の再ログインでは改めて同意を確認します。通常のログアウトは同意を保持します。「アカウントを削除」はログイン方法と全セッションを無効にし、サーバーの分析データも削除します。分析対象からは直ちに除外し、詳細ファイルは24時間以内に削除します。端末内の記録はこれらの操作では消えません。削除済みの記録が送信待ちから自動復元されないよう、必要最小限の削除識別子を保持します。": {
-    "ko": "설정의 계정 항목에서 '분석 참여 중단'을 선택하여 동의를 철회하고 로그아웃할 수 있습니다. 철회 후 다시 로그인하면 동의를 다시 확인합니다. 일반 로그아웃은 동의를 유지합니다. '계정 삭제'는 로그인 수단과 모든 세션을 무효화하고 서버의 분석 데이터도 삭제합니다. 분석 대상에서 즉시 제외하며 상세 파일은 24시간 이내에 삭제합니다. 이 작업으로 기기 내 기록은 지워지지 않습니다. 삭제한 기록이 전송 대기열에서 자동 복원되지 않도록 필요한 최소한의 삭제 식별자를 보관합니다.",
-    "en": "Choose 'Stop participating' under Account in Settings to withdraw consent and sign out. You will be asked for consent again on your next sign-in after withdrawal. Ordinary sign-out preserves consent. 'Delete account' revokes sign-in methods and all sessions and deletes server-side analysis data. Data is immediately excluded from analysis; detailed files are deleted within 24 hours. These actions do not erase records on your device. We retain the minimum deletion identifiers needed to prevent deleted records from being restored automatically from upload queues."
+  "設定のアカウント欄にある「分析への参加をやめる」からログインしたまま同意を撤回できます。撤回すると、この端末からの分析用の送信は停止します。オフラインの場合は再接続後にサーバーへ通知します。再参加には設定から改めて同意が必要です。通常のログアウトは同意を保持します。「アカウントを削除」はログイン方法と全セッションを無効にし、サーバーの分析データも削除します。分析対象からは直ちに除外し、詳細ファイルは24時間以内に削除します。端末内の記録はこれらの操作では消えません。削除済みの記録が送信待ちから自動復元されないよう、必要最小限の削除識別子を保持します。": {
+    "ko": "설정의 계정 항목에서 '분석 참여 중단'을 선택하여 로그인 상태를 유지한 채 동의를 철회할 수 있습니다. 철회하면 이 기기에서 분석용 전송을 중단하고, 오프라인이면 재연결 후 서버에 알립니다. 다시 참여하려면 설정에서 새로 동의해야 합니다. 일반 로그아웃은 동의를 유지합니다. '계정 삭제'는 로그인 수단과 모든 세션을 무효화하고 서버의 분석 데이터도 삭제합니다. 분석 대상에서 즉시 제외하며 상세 파일은 24시간 이내에 삭제합니다. 이 작업으로 기기 내 기록은 지워지지 않습니다. 삭제한 기록이 전송 대기열에서 자동 복원되지 않도록 필요한 최소한의 삭제 식별자를 보관합니다.",
+    "en": "Choose 'Stop participating' under Account in Settings to withdraw consent while staying signed in. Analysis uploads from this device stop. If you are offline, the server is notified when you reconnect. To rejoin, give consent again in Settings. Ordinary sign-out preserves consent. 'Delete account' revokes sign-in methods and all sessions and deletes server-side analysis data. Data is immediately excluded from analysis; detailed files are deleted within 24 hours. These actions do not erase records on your device. We retain the minimum deletion identifiers needed to prevent deleted records from being restored automatically from upload queues."
   },
   "運用データとバックアップの削除時期は異なります。管理されたバックアップは最大30日で失効し、復旧時にも別保管の削除記録を適用します。任意の分析はキャラクターや設定の端末間復元を提供しません。": {
     "ko": "운영 데이터와 백업의 삭제 시점은 다릅니다. 관리되는 백업은 최대 30일 후 만료되며, 복구 시에도 별도로 보관한 삭제 기록을 적용합니다. 선택적 분석 참여는 캐릭터나 설정의 기기 간 복원을 제공하지 않습니다.",
@@ -3086,5 +3090,21 @@
   "ピンアナゴが新しい仲間を連れてきてくれます。": {
     "ko": "핀아나고가 새로운 친구를 데려와 줘요.",
     "en": "your Pin-anago brings a new friend along."
+  },
+  "分析に参加せずに続ける": {
+    "ko": "분석 없이 계속하기",
+    "en": "Continue without analysis"
+  },
+  "分析に参加する": {
+    "ko": "분석에 참여하기",
+    "en": "Join analysis"
+  },
+  "この端末からの送信は停止しました。接続後に参加の取りやめを再試行します。": {
+    "ko": "이 기기에서 전송을 중단했습니다. 연결이 복구되면 참여 중단을 다시 시도합니다.",
+    "en": "Uploads from this device have stopped. We will retry your withdrawal when you reconnect."
+  },
+  "個人データを委託先などの第三者と共有する場合、目的の達成に必要な範囲に限定し、本方針およびAppleのApp審査ガイドラインで求められる水準と同等以上の保護を共有先に求めます。契約や取扱条件で利用目的の制限、守秘義務、安全管理および削除の取扱いを確認できない場合は共有しません。": {
+    "ko": "외부 처리업체 등 제3자와 개인정보를 공유할 때는 목적 달성에 필요한 범위로 제한하고, 이 방침과 Apple 앱 심사 지침에서 요구하는 수준 이상의 보호를 요구합니다. 계약이나 처리 조건에서 이용 목적 제한, 기밀 유지, 안전 관리 및 삭제에 관한 사항을 확인할 수 없으면 공유하지 않습니다.",
+    "en": "We limit personal data shared with service providers and other third parties to what is necessary for the stated purposes. We require recipients to provide at least the protection required by this policy and Apple’s App Review Guidelines. We do not share personal data if we cannot verify purpose limits, confidentiality, security and deletion arrangements in the applicable agreements or terms."
   }
 }

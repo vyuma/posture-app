@@ -28,7 +28,7 @@ export function ProfileSurvey({editing=false,onComplete}:{editing?:boolean;onCom
       const signature=JSON.stringify(body)+skip;
       if(request.current?.signature!==signature)request.current={signature,id:crypto.randomUUID()};
       const result=editing&&skip?await accountRequest<{ineligible?:boolean}>('/api/profile','DELETE',{revision:initial?.revision??0},owner):await accountRequest<{ineligible?:boolean}>(skip?'/api/profile/skip':'/api/profile','POST',{...body,requestId:request.current.id},owner);
-      if(result.ineligible){await account.participate(false);await account.logout();onComplete();return;}
+      if(result.ineligible){await account.participate(false);onComplete();return;}
       await account.refresh();onComplete();
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   }

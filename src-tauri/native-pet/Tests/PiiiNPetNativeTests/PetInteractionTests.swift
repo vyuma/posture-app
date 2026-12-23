@@ -3,11 +3,46 @@ import XCTest
 @testable import PiiiNPetNative
 
 final class PetInteractionTests: XCTestCase {
+    func testRecordingStatusTracksFocusAndFitsBelowTimer() throws {
+        _ = NSApplication.shared
+        let widget = try PetWidget(path: animationPath) { _, _ in }
+        defer { try? widget.update(json: nil) }
+        var state: [String: Any] = ["sessionId":"recording", "remainingMs":60000, "durationMs":120000, "phase":"focus", "paused":false, "bad":false, "cycle":1, "cycles":2]
+        func update() throws {
+            try widget.update(json: JSONSerialization.data(withJSONObject: state))
+        }
+        widget.setFrameSize(NSSize(width: 300, height: 324))
+        try update()
+        let status = try XCTUnwrap(widget.subviews.first { $0.accessibilityIdentifier() == "recording-status" })
+        XCTAssertTrue(status.isHidden)
+        for (language, text) in [("ja","録画中"), ("ko","녹화 중"), ("en","Recording")] {
+            state["language"] = language
+            state["recording"] = true
+            for bad in [false, true] {
+                state["bad"] = bad
+                widget.setFrameSize(bad ? NSSize(width: 420, height: 870) : NSSize(width: 300, height: 324))
+                try update()
+                XCTAssertFalse(status.isHidden)
+                XCTAssertEqual(status.accessibilityLabel(), text)
+                XCTAssertTrue(widget.bounds.contains(status.frame))
+                XCTAssertGreaterThan(status.frame.minY, widget.bounds.height - 36)
+            }
+            for (recording, paused, phase) in [(true,true,"focus"), (true,false,"rest"), (false,false,"focus")] {
+                state["recording"] = recording
+                state["paused"] = paused
+                state["phase"] = phase
+                try update()
+                XCTAssertTrue(status.isHidden)
+            }
+        }
+    }
+    private var animationPath: String {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("public/animations/anago/normal-nago/widget-states-v2.json").path
+    }
     func testSurfaceClicksOpenAndDragsAndControlsRemainSeparate() throws {
         _ = NSApplication.shared
-        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("public/animations/anago/normal-nago/widget-states-v2.json").path
         var actions: [String] = []
-        let widget = try PetWidget(path: path) { command, _ in actions.append(command) }
+        let widget = try PetWidget(path: animationPath) { command, _ in actions.append(command) }
         let window = NSWindow(contentRect: NSRect(x:0,y:0,width:400,height:870), styleMask:[.borderless], backing:.buffered, defer:false)
         window.contentView = widget
         XCTAssertTrue(widget.acceptsFirstMouse(for:nil))

@@ -20,7 +20,7 @@ export function AuthPage({mode='login',nativeId}:{mode?:Mode;nativeId?:string}) 
   const [info,setInfo]=useState<AccountInfo|null>(null),[email,setEmail]=useState(''),[password,setPassword]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(query.has('error')?"リンクが無効か、ログインを完了できませんでした。もう一度お試しください。":''),[notice,setNotice]=useState(query.has('verified')?"メールアドレスを確認しました。":'');
   const title={login:t("ログイン"),signup:t("新規登録"),'forgot-password':t("パスワードを忘れた方"),'reset-password':t("パスワードを再設定")}[mode];
-  useEffect(()=>{void accountRequest<AccountInfo>('/api/me').then(setInfo).catch(()=>setError("接続できませんでした。ページを再読み込みしてください。"));},[]);
+  useEffect(()=>{void accountRequest<AccountInfo>(validHandoff?'/api/me?accountOnly=1':'/api/me').then(setInfo).catch(()=>setError("接続できませんでした。ページを再読み込みしてください。"));},[validHandoff]);
   async function action(fn:()=>Promise<void>) {if(busy)return;setBusy(true);setError('');setNotice('');try{await fn();}catch(e){setError(e instanceof Error?e.message:"処理を完了できませんでした。");}finally{setBusy(false);}}
   async function social(provider:'google'|'apple') {
     const scopes=provider==='google'&&info?.googleProfileEnabled?['https://www.googleapis.com/auth/user.gender.read','https://www.googleapis.com/auth/user.birthday.read']:undefined;

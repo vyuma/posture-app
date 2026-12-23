@@ -1,5 +1,6 @@
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import { idbRequest as request, transactionDone } from '../../lib/indexedDb';
+import { notifyAccountChange } from './accountChanges';
 import { initialAccounts, type LocalAccounts } from './types';
 let database: Promise<IDBDatabase> | undefined;
 function db() {
@@ -40,7 +41,8 @@ export async function updateAccounts(change: (state: LocalAccounts) => void): Pr
   for (let attempt = 0; attempt < 8; attempt++) {
     const current = await readAccounts(), next = structuredClone(current); change(next); next.revision++;
     if (await compareAccounts(current.revision, next)) {
-      const channel = new BroadcastChannel('piiin-accounts'); channel.postMessage('changed'); channel.close(); return next;
+      notifyAccountChange(next.revision);
+      return next;
     }
   }
   throw new Error('別の画面でアカウントが更新されました。再試行してください。');

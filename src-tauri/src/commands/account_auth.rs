@@ -36,11 +36,42 @@ fn request(client: &reqwest::blocking::Client,path:&str,method:&str,body:Option<
     let body=String::from_utf8(bytes).map_err(|_|"Invalid response")?;
     Ok(ApiResponse{status,body})
 }
+// Keep the native boundary closed even if a tester frontend is bundled by mistake.
+// Existing participants can still withdraw consent and delete their data.
+fn account_path<'a>(path: &'a str, method: &str) -> Result<&'a str, String> {
+    if cfg!(all(feature = "mac-app-store", not(feature = "mac-store-tester"))) {
+        return match (method, path) {
+            ("GET", "/api/me") => Ok("/api/me?accountOnly=1"),
+            ("POST", "/api/auth/sign-out")
+            | ("DELETE", "/api/consent" | "/api/analysis" | "/api/account") => Ok(path),
+            _ => Err("Unsupported account request".into()),
+        };
+    }
+    let route=path.split('?').next().unwrap_or("");
+    if !["GET","POST","DELETE"].contains(&method) || path.contains("..") || path.contains('#') || !(matches!(route,"/api/me"|"/api/consent"|"/api/analysis"|"/api/account"|"/api/measurements"|"/api/profile/google"|"/api/profile"|"/api/profile/skip"|"/api/profile/language"|"/api/profile/google-prefill"|"/api/auth/sign-out") || route.starts_with("/api/measurements/")) { return Err("Unsupported account request".into()); }
+    Ok(path)
+}
+
+#[test]
+fn store_account_routes() {
+    let analysis = !cfg!(feature = "mac-app-store") || cfg!(feature = "mac-store-tester");
+    for path in ["/api/measurements", "/api/measurements/id/1?generation=1",
+                 "/api/profile", "/api/profile/language", "/api/profile/skip", "/api/consent"] {
+        assert_eq!(account_path(path, "POST").is_ok(), analysis, "{path}");
+    }
+    for path in ["/api/consent", "/api/analysis", "/api/account"] {
+        assert_eq!(account_path(path, "DELETE").unwrap(), path);
+    }
+    assert_eq!(account_path("/api/me", "GET").unwrap(),
+        if analysis { "/api/me" } else { "/api/me?accountOnly=1" });
+    assert!(account_path("/api/auth/sign-out", "POST").is_ok());
+    assert!(account_path("/api/unknown", "GET").is_err());
+}
+
 #[tauri::command]
 pub async fn account_request(app:tauri::AppHandle,window:tauri::WebviewWindow,path:String,method:String,body:Option<String>,owner_id:Option<String>) -> Result<ApiResponse,String> {
     main_only(&window)?;
-    let route=path.split('?').next().unwrap_or("");
-    if !["GET","POST","DELETE"].contains(&method.as_str()) || path.contains("..") || path.contains('#') || !(matches!(route,"/api/me"|"/api/consent"|"/api/analysis"|"/api/account"|"/api/measurements"|"/api/profile/google"|"/api/profile"|"/api/profile/skip"|"/api/profile/language"|"/api/profile/google-prefill"|"/api/auth/sign-out") || route.starts_with("/api/measurements/")) { return Err("Unsupported account request".into()); }
+    let path = account_path(&path, &method)?.to_owned();
     tauri::async_runtime::spawn_blocking(move||{
         let auth=credential(&app)?;
         if let (Some(owner),Some(auth))=(&owner_id,&auth) {if owner!=&auth.user_id{return Err("別のアカウントです。再ログインしてください。".into());}}

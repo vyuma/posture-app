@@ -1,4 +1,5 @@
 import { t, useAppLanguage } from "../i18n";
+import { showModal } from '../../lib/modal';
 import { useLayoutEffect, useRef, type DialogHTMLAttributes, type ReactNode } from 'react';
 type ModalDialogProps = Pick<DialogHTMLAttributes<HTMLDialogElement>, 'className' | 'children' | 'aria-label' | 'aria-labelledby'> & {
   onClose: () => void;
@@ -12,8 +13,8 @@ export function ModalDialog({ onClose, dismissible = true, children, ...attribut
     // Keep the original trigger across StrictMode's setup/cleanup replay.
     returnFocus.current ??= document.activeElement as HTMLElement | null;
     const dialog = ref.current;
-    dialog?.showModal();
-    return () => { dialog?.close(); if (returnFocus.current?.isConnected) returnFocus.current.focus(); };
+    const close = dialog && showModal(dialog);
+    return () => { close?.(); if (returnFocus.current?.isConnected) returnFocus.current.focus(); };
   }, []);
   return (
     <dialog

@@ -5,6 +5,8 @@ import { useAccounts } from './AccountBoundary';
 import { openWorkRepository } from '../work/platform';
 import { acquireMeasurementLock } from '../work/measurementLock';
 import type { Session } from '../work/model';
+import { currentConsent } from './types';
+import { analysisEnabled } from './analysisAvailability';
 import { readAccounts, updateAccounts } from './localAccounts';
 import { flushOutbox, makeTicket } from './outbox';
 
@@ -13,10 +15,14 @@ export function AccountSettings() {
   useAppLanguage();
   const developer=useDeveloperAccess();
   const account=useAccounts(),{state}=account,profile=state.profiles[state.ownerId],guest=state.ownerId==='guest';
+  const participating=analysisEnabled&&!!currentConsent(profile);
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[manualAgree,setManualAgree]=useState(false),[records,setRecords]=useState<Selectable[]|null>(null),[selected,setSelected]=useState<Set<string>>(new Set()),[pending,setPending]=useState(0);
   async function action(fn:()=>Promise<unknown>) {setBusy(true);setMessage('');try{await fn();await account.refresh();}catch(e){setMessage(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
   async function refreshCount() { const repo=await openWorkRepository(profile.space,state.ownerId);setPending((await repo.list()).filter(s=>s.analysis?.ownerId===state.ownerId&&s.analysis.status==='pending').length); }
-  useEffect(()=>{void refreshCount().catch(()=>{});},[state.revision]);
+  useEffect(()=>{
+    if(participating)void refreshCount().catch(()=>{});
+    else { setRecords(null);setManualAgree(false);setSelected(new Set()); }
+  },[state.revision,participating]);
   async function listRecords() {
     const spaces=[profile.space,state.profiles.guest.space,...profile.importSpaces??[]],result:Selectable[]=[],seen=new Set<string>();
     for(const space of new Set(spaces)) {
@@ -55,14 +61,19 @@ export function AccountSettings() {
     {guest?<div className="account-actions"><button disabled={busy} onClick={()=>void action(()=>account.openAuth('login'))}>{t("ログイン")}</button><button disabled={busy} onClick={()=>void action(()=>account.openAuth('signup'))}>{t("新規登録")}</button></div>:<>
       <p><strong>{profile.name??t("ログイン済み")}</strong></p>
       <div className="account-actions"><button disabled={busy} onClick={()=>void action(account.logout)}>{t("ログアウト")}</button><button disabled={busy} onClick={()=>account.openPrivacy('account')}>{t("アカウントを削除")}</button></div>
+      {profile.pendingStop ? <p role="status">{t("この端末からの送信は停止しました。接続後に参加の取りやめを再試行します。")} <button disabled={busy} onClick={()=>void action(account.refresh)}>{t("再試行")}</button></p>
+        : profile.consent?.active
+          ? <button className="account-withdraw-link" disabled={busy} onClick={()=>account.openPrivacy('withdraw')}>{t("分析への参加をやめる")}</button>
+          : analysisEnabled&&<button className="account-withdraw-link" disabled={busy} onClick={account.openConsent}>{t("分析に参加する")}</button>}
+      {participating&&<>
       <button className="account-withdraw-link" disabled={busy} onClick={account.openProfile}>{t("プロフィールを編集")}</button>
-      <button className="account-withdraw-link" disabled={busy} onClick={()=>account.openPrivacy('withdraw')}>{t("分析への参加をやめる")}</button>
       <div className="account-actions"><button disabled={busy||!profile.consent?.active} onClick={()=>void action(listRecords)}>{t("ローカル記録を選んで送信")}</button><button disabled={busy} onClick={()=>void action(async()=>{await flushOutbox(await openWorkRepository(profile.space,state.ownerId),state.ownerId);await refreshCount();})}>{t("送信を再試行")}</button></div>
       <p className="account-transfer-status">{t("送信待ち：")}{pending}{t("件")}{profile.lastSentAt&&<> {t("／ 最後の送信：")}{formatDate(profile.lastSentAt, {dateStyle:"medium",timeStyle:"short"})}</>}</p>
       {records&&<fieldset className="account-records"><legend>{t("送信する記録")}</legend><p>{t("現在のアカウントと未帰属の記録だけを表示します。選んだゲスト記録はこのアカウントに所属します。")}</p>{!records.length&&<p>{t("送信できる未送信の記録はありません。")}</p>}
         {records.map(({record})=><label key={record.id}><input type="checkbox" checked={selected.has(record.id)} onChange={e=>setSelected(current=>{const next=new Set(current);if(e.target.checked)next.add(record.id);else next.delete(record.id);return next;})}/><span>{formatDate(record.startedAt, {dateStyle:"medium",timeStyle:"short"})} ／ {Math.round(record.focusMs/60000)}{t("分")}{record.legacy?t("（旧形式）"):''}{record.analysis?.error&&<small>{t(record.analysis.error)}</small>}</span></label>)}
         <label><input type="checkbox" checked={manualAgree} onChange={e=>setManualAgree(e.target.checked)}/> {t("選択した記録は自分のもので、説明した項目の送信に同意します。")}</label><button className="work-button blue" disabled={busy||!manualAgree||!selected.size} onClick={()=>void action(selectUpload)}>{t('選択した{count}件を送信', {count:selected.size})}</button><button disabled={busy} onClick={()=>setRecords(null)}>{t("キャンセル")}</button>
       </fieldset>}
+      </>}
     </>}
     {(busy||message||account.status)&&<p role="status">{busy?t("処理しています…"):message||account.status}</p>}
   </section>;

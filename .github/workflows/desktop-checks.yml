@@ -25,6 +25,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: bun install --frozen-lockfile
       - run: bun run test:updates
+      - run: bun test scripts/desktop-compatibility.test.ts
       - run: bun run test:overlay-position
       - run: bun test scripts/native-clipboard.test.ts scripts/blob-to-data-url.test.ts
       - run: bun test scripts/timelapse-native-write.test.ts
@@ -35,6 +36,8 @@ jobs:
         run: |
           bun run build:store
           node scripts/check-client-chunks.mjs dist/assets
+          VITE_DISTRIBUTION_CHANNEL=mac-app-store VITE_STORE_TESTER=false bun test scripts/store-account-only.test.tsx
+          VITE_DISTRIBUTION_CHANNEL=mac-app-store VITE_STORE_TESTER=true bun test scripts/account-consent.test.tsx
       - if: runner.os == 'macOS'
         name: Validate native pet playback
         run: xcrun swift test --package-path src-tauri/native-pet
@@ -49,7 +52,10 @@ jobs:
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - if: runner.os == 'macOS'
-        run: cargo check --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features mac-app-store
+        run: |
+          cargo check --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features mac-app-store
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features mac-app-store store_account_routes
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features mac-store-tester store_account_routes
       - if: runner.os == 'Windows'
         run: bun run tauri build --no-bundle
       - if: runner.os == 'Windows'

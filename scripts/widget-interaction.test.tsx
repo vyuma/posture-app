@@ -35,6 +35,20 @@ test('pet click, bubble click, keyboard and bar background open once; controls k
   }
   expect(actions).toEqual(['open','open','open','open','open','open','open','pause','finish']);
 });
+test('desktop overlay identifies real recording only during unpaused focus', async () => {
+  for (const [recording, paused, phase, visible] of [
+    [undefined, false, 'focus', false], [true, false, 'focus', true],
+    [true, true, 'focus', false], [true, false, 'rest', false],
+    [true, false, 'focus', true], [false, false, 'focus', false],
+  ] as const) {
+    const value = { ...state, recording, paused, phase };
+    await act(() => root.render(<Widget state={value} native onAction={() => {}} />));
+    expect(host.querySelector('.work-widget-recording[role="status"]')?.textContent).toBe(visible ? '録画中' : undefined);
+  }
+  // The web widget shares a window with the measurement screen's existing indicator.
+  await act(() => root.render(<Widget state={{ ...state, recording: true }} onAction={() => {}} />));
+  expect(host.querySelector('.work-widget-recording')).toBeNull();
+});
 test('drag, cancelled gesture and secondary click never open the main window', async () => {
   const pet = await render(); const before = host.querySelector<HTMLElement>('aside')!.style.left;
   await pointer(pet,'pointerdown'); await pointer(pet,'pointermove',450,450); await pointer(pet,'pointermove'); await pointer(pet,'pointerup');

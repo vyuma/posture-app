@@ -1,6 +1,7 @@
 /* Figma widget coordinates are relative to the unchanged 178×65 timer bar. */
 .work-widget{position:fixed;right:60px;bottom:24px;width:178px;height:65px;z-index:50;pointer-events:none;isolation:isolate;font-family:"SF Pro",-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;color:#6e4211;--widget-bar:#f6edd8;--widget-progress:#f78000}
 .work-widget.is-native{right:calc((100vw - 178px)/2);bottom:36px}
+.work-widget-recording{position:absolute;top:69px;left:50%;transform:translateX(-50%);background:#ae2334;color:white;border-radius:12px;font-size:13px;font-weight:600;line-height:22px;padding:0 12px;white-space:nowrap}
 .work-widget-character{position:absolute;inset:0;pointer-events:none}
 /* Give WebKit the full character bounds before filtering the clipped artwork. */
 .work-widget-character-shadow{position:absolute;left:var(--widget-maskLeft);top:var(--widget-maskTop);width:var(--widget-maskWidth);height:var(--widget-maskHeight);pointer-events:none;filter:drop-shadow(calc(3.4049px + var(--widget-growth)*4.01779px) calc(3.4049px + var(--widget-growth)*4.01779px) calc(6.8098px + var(--widget-growth)*8.0356px) #00000059)}

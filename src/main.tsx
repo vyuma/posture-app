@@ -2,6 +2,10 @@ import { DeveloperAccessProvider } from "./features/developer/DeveloperAccessCon
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./features/work/WorkApp";
+import { installDesktopCompatibility } from "./lib/desktopCompatibility";
+import "./lib/legacy-viewport.css";
+
+installDesktopCompatibility(window);
 
 const WorkPreview = import.meta.env.DEV && location.pathname === "/dev/work" ? React.lazy(() => import("./features/work/WorkPreview")) : null;
 

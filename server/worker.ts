@@ -74,12 +74,16 @@ async function route(request:Request,env:Env,ctx:ExecutionContext):Promise<Respo
     return nativeHandoff(env,auth,request,path.split('/').at(-1)!);
   }
   if(path==='/api/me'&&method==='GET') {
+    const accountOnly=url.searchParams.get('accountOnly')==='1';
+    const options={googleProfileEnabled:!accountOnly&&env.GOOGLE_PROFILE_ENABLED==='true',appleEnabled:!!env.APPLE_CLIENT_ID,emailEnabled:!!env.RESEND_API_KEY};
     const session=await auth.api.getSession({headers:request.headers});
-    if(!session) return json({user:null,consent:null,providers:[],googleProfileEnabled:env.GOOGLE_PROFILE_ENABLED==='true',appleEnabled:!!env.APPLE_CLIENT_ID,emailEnabled:!!env.RESEND_API_KEY});
+    if(!session) return json({user:null,consent:null,providers:[],...options});
     const expected=request.headers.get('X-Piiin-Account');
     if(expected&&expected!==session.user.id) throw new HttpError(409,'アカウントが変わりました。');
     const providers=await env.DB.prepare('SELECT providerId FROM account WHERE userId=?').bind(session.user.id).all<{providerId:string}>();
-    return json({profile:await getProfile(env,session.user.id),emailVerified:session.user.emailVerified,user:{id:session.user.id,name:session.user.name},consent:await consent(env,session.user.id),providers:providers.results.map(p=>p.providerId),googleProfileEnabled:env.GOOGLE_PROFILE_ENABLED==='true',appleEnabled:!!env.APPLE_CLIENT_ID,emailEnabled:!!env.RESEND_API_KEY});
+    // getProfile creates an analysis identifier. Login alone must not do that.
+    const profile=accountOnly?undefined:await getProfile(env,session.user.id);
+    return json({profile,emailVerified:session.user.emailVerified,user:{id:session.user.id,name:session.user.name},consent:await consent(env,session.user.id),providers:providers.results.map(p=>p.providerId),...options});
   }
   const session=await identity(auth,request,path==='/api/account'||path==='/api/native/approve');
   const user=session.user.id;
