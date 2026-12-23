@@ -20,6 +20,12 @@ bun run tauri build --debug --no-sign --bundles app --features mac-store-tester 
 
 テスターの同意は製品の分析に対するもの。人を対象とする健康研究を行う場合は、[Apple 5.1.3](https://developer.apple.com/app-store/review/guidelines/#health-and-health-research) に従い、事前の独立倫理審査、対象範囲の確認、研究固有の説明と同意を別途行う。テスト配布や既存の分析同意で研究への参加を代替しない。
 
+### 2026-12-24 審査の却下理由への対応（1.0.0 / build 14）
+
+- build 4 は 2026-10-31 に審査へ提出済み。2026-11-18 に Guideline 4（メインウインドウを閉じた後、再表示するメニュー項目がない）で却下された。以前の記録にある「App Review 未提出」はその時点のもの。
+- 修正 `4197e19`（Window メニューの「Show PiiiN」）は build 11・12 だけに含まれ、main には未統合だった。build 13 は修正なしの main から作成したため、アップロード済みだが審査には使わない。build 14 で main に修正を取り込む。
+- 一般公開設定でビルドする。アナゴ20種のウィジェットモーション（`feat/anago-widget-motions`）は main に未統合で、build 14 には含まれない。
+
 ### 2026-11-27 多言語・姿勢フィードバックの更新（1.0.0 / build 7）
 
 - 日本語・韓国語・英語、部位別フィードバック、判定難易度・デュアルモニター設定、Figmaに合わせた測定準備・登録・再開・結果カード、最長1分のタイムラプスを含む。既存のアプリ識別子とStore署名経路を維持する。
