@@ -4,6 +4,7 @@ import type { Session } from '../work/model';
 import type { WidgetState } from '../work/Widget';
 import type { MediaWriter, TimelapseStore } from './storage';
 import { finalizeRecording } from './finalizeRecording';
+import { MEDIA_CHUNK_BYTES } from './writeMediaChunk';
 
 export const recordingAllowed = (session: Pick<Session, 'status' | 'phase'> | null, active: boolean) => active && session?.status === 'running' && session.phase === 'focus';
 export function recordingMime(): string {
@@ -115,8 +116,8 @@ export class TimelapseRecorder {
     this.writes = this.writes.then(async () => {
       try {
         if (this.storageFailed) return;
-        for (let offset = 0; offset < blob.size; offset += 512 * 1024) {
-          const data = new Uint8Array(await blob.slice(offset, offset + 512 * 1024).arrayBuffer());
+        for (let offset = 0; offset < blob.size; offset += MEDIA_CHUNK_BYTES) {
+          const data = new Uint8Array(await blob.slice(offset, offset + MEDIA_CHUNK_BYTES).arrayBuffer());
           await this.writer!.write(data); this.clip!.bytes += data.length;
         }
         this.clip!.duration = this.seconds;

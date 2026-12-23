@@ -257,8 +257,6 @@ async function captureResultCard(element: HTMLElement): Promise<Blob> {
         transition: "none",
         transform: "none",
       },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ...( { useCORS: true } as any),
     });
   } finally {
     stage.remove();

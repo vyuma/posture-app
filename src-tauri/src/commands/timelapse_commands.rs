@@ -1,13 +1,14 @@
 //! Camera recordings are local files. All writes share the reset epoch and mutex.
-use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
-use std::{fs::{self, OpenOptions}, io::{Seek, SeekFrom, Write}, path::Path, sync::Mutex};
-use tauri::Manager;
+use std::{fs::{self, OpenOptions}, io::{Seek, SeekFrom, Write}, path::{Path, PathBuf}, sync::Mutex};
+use tauri::{ipc::{InvokeBody, Request}, Manager};
 
 static MEDIA_LOCK: Mutex<()> = Mutex::new(());
 fn file_name(value: &Value) -> Result<&str, String> {
-    let name = value["name"].as_str().ok_or("missing file name")?;
+    validate_name(value["name"].as_str().ok_or("missing file name")?)
+}
+fn validate_name(name: &str) -> Result<&str, String> {
     let stem = name.strip_suffix(".mp4").or_else(|| name.strip_suffix(".webm")).ok_or("invalid video extension")?;
     if stem.is_empty() || stem.len() > 120 || !stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') { return Err("invalid video name".into()); }
     Ok(name)
@@ -34,6 +35,16 @@ fn remove_older_files(directory: &Path, generation: i64) -> Result<(), String> {
 fn execute(root: &Path, downloads: &Path, operation: &str, payload: Value) -> Result<Value, String> {
     execute_with_destination(root, downloads, operation, payload, false)
 }
+fn store_state(db: &Connection) -> Result<(i64, i64, i64), String> {
+    db.query_row("SELECT epoch,cutoff,finished FROM meta JOIN cleanup USING(id) WHERE id=1", [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| e.to_string())
+}
+fn check_write(epoch: i64, cutoff: i64, incoming: Option<i64>, generation: i64) -> Result<(), String> {
+    if incoming != Some(epoch) || generation < cutoff {
+        return Err("コレクション初期化後の動画は保存できません".into());
+    }
+    Ok(())
+}
 fn execute_with_destination(root: &Path, downloads: &Path, operation: &str, payload: Value, share_cache: bool) -> Result<Value, String> {
     let _guard = MEDIA_LOCK.lock().map_err(|e| e.to_string())?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
@@ -44,14 +55,12 @@ fn execute_with_destination(root: &Path, downloads: &Path, operation: &str, payl
         INSERT OR IGNORE INTO meta(id,epoch) VALUES(1,0);
         CREATE TABLE IF NOT EXISTS cleanup (id INTEGER PRIMARY KEY, cutoff INTEGER NOT NULL, finished INTEGER NOT NULL);
         INSERT OR IGNORE INTO cleanup(id,cutoff,finished) VALUES(1,0,0);").map_err(|e| e.to_string())?;
-    let (epoch, cutoff, finished): (i64, i64, i64) = db.query_row(
-        "SELECT epoch,cutoff,finished FROM meta JOIN cleanup USING(id) WHERE id=1", [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| e.to_string())?;
+    let (epoch, cutoff, finished) = store_state(&db)?;
     let media = root.join("timelapse");
-    if matches!(operation, "create" | "write" | "put") {
+    if matches!(operation, "create" | "put") {
         let incoming = if operation == "put" { payload["clip"]["epoch"].as_i64() } else { payload["epoch"].as_i64() };
         let generation = if operation == "put" { payload["clip"]["generation"].as_i64().unwrap_or(0) } else { media_generation(file_name(&payload)?) };
-        if incoming != Some(epoch) || generation < cutoff { return Err("コレクション初期化後の動画は保存できません".into()); }
+        check_write(epoch, cutoff, incoming, generation)?;
     }
     match operation {
         "epoch" => Ok(json!(epoch)),
@@ -60,12 +69,6 @@ fn execute_with_destination(root: &Path, downloads: &Path, operation: &str, payl
         "put" => { let clip = &payload["clip"]; let id = clip["id"].as_str().ok_or("missing clip id")?;
             db.execute("INSERT INTO clips(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data", params![id, clip.to_string()]).map_err(|e| e.to_string())?; Ok(Value::Null) },
         "create" => { fs::create_dir_all(&media).map_err(|e| e.to_string())?; fs::File::create(media.join(file_name(&payload)?)).map_err(|e| e.to_string())?; Ok(Value::Null) },
-        "write" => { let encoded = payload["data"].as_str().ok_or("missing bytes")?;
-            if encoded.len() > 1_400_000 { return Err("video writes must be bounded".into()); }
-            let data = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
-            let mut file = OpenOptions::new().write(true).open(media.join(file_name(&payload)?)).map_err(|e| e.to_string())?;
-            file.seek(SeekFrom::Start(payload["position"].as_u64().ok_or("missing position")?)).map_err(|e| e.to_string())?;
-            file.write_all(&data).map_err(|e| e.to_string())?; file.sync_data().map_err(|e| e.to_string())?; Ok(Value::Null) },
         "path" => { let path = media.join(file_name(&payload)?); if !path.is_file() { return Err("動画ファイルが見つかりません".into()); } Ok(json!(path)) },
         "remove" => { let path = media.join(file_name(&payload)?); if path.exists() { fs::remove_file(path).map_err(|e| e.to_string())?; } Ok(Value::Null) },
         "clear_before" => {
@@ -115,23 +118,71 @@ fn execute_with_destination(root: &Path, downloads: &Path, operation: &str, payl
             } else {
                 downloads.join(format!("PiiiN-{stamp}.{suffix}"))
             };
-            let mut target = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
             let mut source = fs::File::open(media.join(name)).map_err(|e| e.to_string())?;
-            std::io::copy(&mut source, &mut target).map_err(|e| e.to_string())?;
-            target.sync_all().map_err(|e| e.to_string())?; Ok(json!(path))
+            let mut target = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
+            if let Err(error) = std::io::copy(&mut source, &mut target).and_then(|_| target.sync_all()) {
+                // Only remove a file created by this export. A pre-existing path fails at create_new.
+                drop(target);
+                let _ = fs::remove_file(&path);
+                return Err(error.to_string());
+            }
+            Ok(json!(path))
         },
         _ => Err("unknown timelapse operation".into())
     }
 }
 
-#[tauri::command]
-pub async fn timelapse_store(app: tauri::AppHandle, window: tauri::WebviewWindow, operation: String, payload: Option<Value>, qa: Option<bool>, space: Option<String>) -> Result<Value, String> {
+fn store_root(app: &tauri::AppHandle, window: &tauri::WebviewWindow, space: Option<&str>, qa: bool) -> Result<PathBuf, String> {
     if window.label() != "main" { return Err("timelapse is owned by the main window".into()); }
-    let mut root = super::account_commands::profile_root(&app, space.as_deref())?;
-    if qa == Some(true) {
+    let mut root = super::account_commands::profile_root(app, space)?;
+    if qa {
         if !cfg!(debug_assertions) { return Err("test storage is only available in development".into()); }
         root = root.join("timelapse-qa");
     }
+    Ok(root)
+}
+
+fn raw_chunk(body: &InvokeBody) -> Result<Vec<u8>, String> {
+    const MAX_BYTES: usize = 512 * 1024;
+    match body {
+        InvokeBody::Raw(data) if data.len() <= MAX_BYTES => Ok(data.clone()),
+        // Tauri serializes a Uint8Array as a byte array on its postMessage fallback.
+        InvokeBody::Json(Value::Array(values)) if values.len() <= MAX_BYTES => values.iter()
+            .map(|value| value.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or_else(|| "invalid video byte".to_owned()))
+            .collect(),
+        InvokeBody::Raw(_) | InvokeBody::Json(Value::Array(_)) => Err("video writes must be bounded".into()),
+        _ => Err("expected binary video data".into()),
+    }
+}
+fn write_chunk(root: &Path, name: &str, incoming: i64, position: u64, data: &[u8]) -> Result<(), String> {
+    let name = validate_name(name)?;
+    let _guard = MEDIA_LOCK.lock().map_err(|e| e.to_string())?;
+    // The create command initialized both SQLite and the file. Never recreate either on a late write.
+    let db = Connection::open_with_flags(root.join("timelapse.sqlite3"), OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    let (epoch, cutoff, _) = store_state(&db)?;
+    check_write(epoch, cutoff, Some(incoming), media_generation(name))?;
+    let mut file = OpenOptions::new().write(true).open(root.join("timelapse").join(name)).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(position)).map_err(|e| e.to_string())?;
+    file.write_all(data).map_err(|e| e.to_string())?;
+    file.sync_data().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn timelapse_write(app: tauri::AppHandle, window: tauri::WebviewWindow, request: Request<'_>) -> Result<(), String> {
+    let header = |key: &'static str| request.headers().get(key).and_then(|v| v.to_str().ok()).ok_or_else(|| format!("missing or invalid {key}"));
+    let space = header("x-piiin-space")?;
+    let qa = header("x-piiin-qa")?.parse::<bool>().map_err(|_| "invalid QA flag")?;
+    let root = store_root(&app, &window, Some(space), qa)?;
+    let name = header("x-piiin-name")?.to_owned();
+    let epoch = header("x-piiin-epoch")?.parse::<i64>().map_err(|_| "invalid epoch")?;
+    let position = header("x-piiin-position")?.parse::<u64>().map_err(|_| "invalid position")?;
+    let data = raw_chunk(request.body())?;
+    tauri::async_runtime::spawn_blocking(move || write_chunk(&root, &name, epoch, position, &data)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn timelapse_store(app: tauri::AppHandle, window: tauri::WebviewWindow, operation: String, payload: Option<Value>, qa: Option<bool>, space: Option<String>) -> Result<Value, String> {
+    let root = store_root(&app, &window, space.as_deref(), qa.unwrap_or(false))?;
     #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
     if operation == "deliver" || operation == "share" {
         return deliver_store_video(&app, &window, root, payload.unwrap_or(Value::Null), operation == "share").await;
@@ -196,6 +247,7 @@ mod tests {
         assert!(execute(&root, &downloads, "clear_before", json!({"generation":3})).is_err());
         assert_eq!(execute(&root, &downloads, "get", json!({"id":"legacy"})).unwrap(), Value::Null);
         assert!(execute(&root, &downloads, "create", json!({"name":"late-g2.webm","epoch":0})).is_err());
+        assert!(write_chunk(&root, "old-g2.webm", 0, 0, b"late").unwrap_err().contains("初期化後"));
 
         execute(&root, &downloads, "create", json!({"name":"new-g3.webm","epoch":0})).unwrap();
         execute(&root, &downloads, "put", json!({"clip":{"id":"new","generation":3,"epoch":0}})).unwrap();
@@ -212,18 +264,40 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn missing_original_leaves_no_download() {
+        let root = std::env::temp_dir().join(format!("piiin-export-{}", uuid::Uuid::new_v4()));
+        let downloads = root.join("exports");
+        let result = execute(&root, &downloads, "deliver", json!({"name":"missing.mp4"}));
+        let empty = !downloads.exists() || fs::read_dir(downloads).unwrap().next().is_none();
+        fs::remove_dir_all(root).unwrap();
+        assert!(result.is_err());
+        assert!(empty, "a failed download must not leave a placeholder");
+    }
+    #[test]
     fn deletion_rejects_stale_writes_and_keeps_external_files() {
         let root = std::env::temp_dir().join(format!("piiin-timelapse-{}", std::process::id()));
         let downloads = root.join("exports"); let _ = fs::remove_dir_all(&root);
         execute(&root, &downloads, "create", json!({"name":"test.webm","epoch":0})).unwrap();
-        execute(&root, &downloads, "write", json!({"name":"test.webm","epoch":0,"position":0,"data":STANDARD.encode(b"video")})).unwrap();
+        write_chunk(&root, "test.webm", 0, 0, &[0, 128, 255]).unwrap();
+        write_chunk(&root, "test.webm", 0, 1, &[1]).unwrap();
+        assert!(write_chunk(&root, "../outside.mp4", 0, 0, b"bytes").is_err());
         let path = execute(&root, &downloads, "deliver", json!({"name":"test.webm"})).unwrap();
         execute(&root, &downloads, "clear", Value::Null).unwrap();
         assert!(execute(&root, &downloads, "create", json!({"name":"late.webm","epoch":0})).is_err());
         assert!(execute(&root, &downloads, "put", json!({"clip":{"id":"late","epoch":0}})).is_err());
-        assert_eq!(fs::read(path.as_str().unwrap()).unwrap(), b"video");
+        assert!(write_chunk(&root, "test.webm", 0, 0, b"late").unwrap_err().contains("初期化後"));
+        assert_eq!(fs::read(path.as_str().unwrap()).unwrap(), [0, 1, 255]);
         assert!(execute(&root, &downloads, "create", json!({"name":"../escape.webm","epoch":1})).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn raw_and_postmessage_video_chunks_preserve_bytes_and_enforce_the_limit() {
+        assert!(raw_chunk(&InvokeBody::Raw(vec![0; 512 * 1024])).is_ok());
+        assert!(raw_chunk(&InvokeBody::Raw(vec![0; 512 * 1024 + 1])).is_err());
+        assert_eq!(raw_chunk(&InvokeBody::Json(json!([0, 128, 255]))).unwrap(), [0, 128, 255]);
+        assert!(raw_chunk(&InvokeBody::Json(json!([256]))).is_err());
+        assert!(raw_chunk(&InvokeBody::Json(json!("AA=="))).is_err());
+        assert!(raw_chunk(&InvokeBody::Json(Value::Array(vec![Value::Null; 512 * 1024 + 1]))).is_err());
     }
 }
 

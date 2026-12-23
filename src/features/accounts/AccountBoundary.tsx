@@ -74,7 +74,16 @@ export function AccountBoundary({children}:{children:ReactNode}) {
     void operation.then(done,done);
     return operation;
   },[apply]);
-  useEffect(()=>{void refresh().catch(e=>setStatus(String(e)));const channel=new BroadcastChannel('piiin-accounts');channel.onmessage=()=>{void readAccounts().then(apply);};const online=()=>{void refresh();};window.addEventListener('online',online);return()=>{channel.close();window.removeEventListener('online',online);};},[refresh,apply,language]);
+  const retry = useCallback(() => {
+    void refresh().catch(error => setStatus(String(error)));
+  }, [refresh]);
+  useEffect(() => {
+    retry();
+    const channel = new BroadcastChannel('piiin-accounts');
+    channel.onmessage = () => { void readAccounts().then(apply).catch(error => setStatus(String(error))); };
+    window.addEventListener('online', retry);
+    return () => { channel.close(); window.removeEventListener('online', retry); };
+  }, [retry, apply, language]);
   useEffect(()=>{setAdult(false);setEditingProfile(false);},[state?.ownerId]);
   const openAuth=async(mode:'login'|'signup')=>{
     await locked(async()=>{epoch.current++;refreshing.current=null;oauthFailed.current=false;loginPending.current=true;await openAuthPage(mode);});await refresh();
@@ -102,7 +111,7 @@ export function AccountBoundary({children}:{children:ReactNode}) {
     if(account){epoch.current++;await forgetNativeLogin();setInfo(null);clearLoginReturn();setHomeRevision(v=>v+1);}else await refresh();
   });};
   async function consentAction(action:()=>Promise<void>){if(busy)return;setBusy(true);setStatus('');try{await action();}catch(e){setStatus(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
-  if(!state||!checked)return <main className="work-app work-loading"><p role="status">{status||t("記録を読み込んでいます…")}</p>{status&&<button onClick={()=>void refresh()}>{t("再試行")}</button>}</main>;
+  if(!state||!checked)return <main className="work-app work-loading"><p role="status">{status||t("記録を読み込んでいます…")}</p>{status&&<button onClick={retry}>{t("再試行")}</button>}</main>;
   const profile=state.profiles[state.ownerId];
   const ownerInfo = (info?.user?.id ?? 'guest') === state.ownerId ? info : null;
   const needsConsent=checked&&state.ownerId!=='guest'&&(!profile.consent?.active||profile.consent.version!==CONSENT_VERSION||!!profile.pendingStop);

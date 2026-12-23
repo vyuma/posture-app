@@ -27,6 +27,7 @@ jobs:
       - run: bun run test:updates
       - run: bun run test:overlay-position
       - run: bun test scripts/native-clipboard.test.ts scripts/blob-to-data-url.test.ts
+      - run: bun test scripts/timelapse-native-write.test.ts
       - run: bun test scripts/head-tilt-posture.test.ts scripts/landmark-loss.test.ts scripts/work-session.test.ts
       - run: bun run build
       - if: runner.os == 'macOS'

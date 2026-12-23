@@ -1,6 +1,7 @@
 import { t, useAppLanguage } from "../i18n";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
+import { ModalDialog } from "../work/Dialog";
 import { WEB_APP_PATH } from "../../routes";
 import { CHARACTER_CATALOG } from "../characters/characterCatalog";
 import STORY_CARDS from "../onboarding/storyCards.json";
@@ -51,40 +52,10 @@ function BrandMark({ light = false }: { light?: boolean }) {
 
 function DownloadDialog({ onClose }: { onClose: () => void }) {
   useAppLanguage();
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-
-    closeButtonRef.current?.focus();
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      previouslyFocused?.focus();
-    };
-  }, [onClose]);
-
   return (
-    <div
-      className="lp-download-backdrop"
-      role="presentation"
-      onMouseDown={onClose}
-    >
-      <section
-        className="lp-download-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="lp-download-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+    <ModalDialog className="lp-download-backdrop" aria-labelledby="lp-download-title" onClose={onClose}>
+      <section className="lp-download-dialog">
         <button
-          ref={closeButtonRef}
           className="lp-dialog-close"
           type="button"
           onClick={onClose}
@@ -117,7 +88,7 @@ function DownloadDialog({ onClose }: { onClose: () => void }) {
         <a className="lp-dialog-web-link" href={WEB_APP_PATH}>
           {t("WEB版を体験する")}</a>
       </section>
-    </div>
+    </ModalDialog>
   );
 }
 

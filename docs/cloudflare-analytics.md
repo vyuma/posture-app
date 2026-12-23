@@ -94,7 +94,12 @@ Microsoft APIには初回の年齢区分を含む提出とAzureアプリの関�
 PIIIN_EXPORT_TOKEN=... node scripts/export-analysis.mjs output=/private/analysis.json from=2026-11-01T00:00:00Z to=2026-12-01T00:00:00Z
 ```
 
-トークンはシェル履歴に直接入力せず安全な環境から渡す。`format=csv`、`user=<analysisId>`、`platform=web|macos|windows`で絞る。`view=series` は点数・偏差・認識状態とイベントをJSON/CSVで返し、`recordType` で区別する。各ページは最大10分割分で、未完了記録には `complete=false` が付く。任意プロフィールは `view=profiles` のJSONで取得する。エクスポート先は公開Gitリポジトリ外にする。
+トークンはシェル履歴に直接入力せず安全な環境から渡す。エクスポート先は公開Gitリポジトリ外にする。既存のファイルは上書きしない。
+
+- 既定は `version=1`。分析UUIDで測定とアンケート回答を結合する場合は、両方に `version=2` を指定する。測定の `user` はv1では従来のID、v2では分析UUIDを指定する。
+- `view=profiles` はv1では従来の履歴をJSONで、v2ではアンケート回答をJSONまたはCSVで返す。例として、環境にトークンを設定して `node scripts/export-analysis.mjs version=2 view=profiles format=csv output=/private/profiles.csv` を実行する。
+- 測定は `platform=web|macos|windows` で絞れる。`view=series` は点数・偏差・認識状態とイベントをJSON/CSVで返し、`recordType` で区別する。各ページは最大10分割分で、未完了記録には `complete=false` が付く。
+- 期間は `from` 以上、`to` 未満。測定は開始日時、プロフィールは観測日時で絞る。タイムゾーンを明示する。例えば `2026-02-01T09:15:00+09:00` と `2026-02-01T00:15:00Z` は同じ時刻として扱う。
 
 観測時間がゼロならアプリの良い姿勢率と観測中の良い姿勢率は `null` であり、0%とは区別する。同一測定の手動再試行では最初に保存された送信区分・受信日時を維持する。エクスポートは逐次ページ取得であり、更新中のデータベースの固定スナップショットではない。
 

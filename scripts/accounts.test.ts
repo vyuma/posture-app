@@ -7,6 +7,7 @@ import type { AnalysisTicket } from '../src/features/accounts/types';
 import { analysisProfile } from '../server/profiles';
 import { expiresAfter24Months } from '../shared/telemetry';
 import { scopedKey,setActiveSpace } from '../src/features/accounts/localScope';
+import { readAccounts, updateAccounts } from '../src/features/accounts/localAccounts';
 
 const ticket:AnalysisTicket={ownerId:'alice',installationId:'f3d371d2-7ce5-40ef-9d22-427e8b3966e8',platform:'web',channel:'web',appVersion:'test',timeZone:'Asia/Tokyo',mode:'automatic',status:'pending',consent:{version:'2026-11-08-v1',generation:1,active:true,grantedAt:new Date().toISOString()}};
 const baseline={stats:{},headWidthRatio:1} as Baseline;
@@ -15,6 +16,51 @@ beforeEach(()=>{
   Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true});
   Object.defineProperty(globalThis,'localStorage',{value:{getItem:()=>null},configurable:true});
   setActiveSpace('legacy');
+});
+async function releaseTestAccounts() {
+  const cleanup = indexedDB.deleteDatabase('piiin-accounts-v1');
+  await new Promise<void>((resolve, reject) => {
+    cleanup.onsuccess = () => resolve();
+    cleanup.onerror = () => reject(cleanup.error);
+    cleanup.onblocked = () => reject(new Error('account reader blocked cleanup'));
+  });
+}
+test('account state can be read and updated after a transient database open failure', async () => {
+  const open = indexedDB.open.bind(indexedDB);
+  const interrupted = spyOn(indexedDB, 'open').mockImplementationOnce((name, version) => {
+    const opening = open(name, version);
+    opening.addEventListener('upgradeneeded', () => queueMicrotask(() => opening.transaction!.abort()));
+    return opening;
+  });
+  try {
+    const first = await Promise.allSettled([readAccounts(), readAccounts()]);
+    expect(first.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    const guest = await readAccounts();
+    expect(guest.profiles.guest.space).toBe('legacy');
+    await updateAccounts(state => { state.profiles.guest.name = 'ピン'; });
+    const saved = await readAccounts();
+    expect(saved.installationId).toBe(guest.installationId);
+    expect(saved.profiles.guest.name).toBe('ピン');
+
+    // A different tab attempts an upgrade, then abandons it. v1 data remains readable.
+    const upgrade = indexedDB.open('piiin-accounts-v1', 2);
+    await new Promise<void>((resolve, reject) => {
+      upgrade.onblocked = () => reject(new Error('account reader blocked the upgrade'));
+      upgrade.onupgradeneeded = () => upgrade.transaction!.abort();
+      upgrade.onerror = () => upgrade.error?.name === 'AbortError' ? resolve() : reject(upgrade.error);
+    });
+    expect(await readAccounts()).toEqual(saved);
+  } finally { interrupted.mockRestore(); await releaseTestAccounts(); }
+});
+test('an aborted account update reports the database error and preserves the saved profile', async () => {
+  const guest = await readAccounts();
+  // Inserting the existing key causes an asynchronous write error and an actual transaction abort.
+  const put = spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(IDBObjectStore.prototype.add);
+  try {
+    await expect(updateAccounts(state => { state.profiles.guest.name = 'unsaved'; })).rejects.toMatchObject({ name: 'ConstraintError' });
+    expect(await readAccounts()).toEqual(guest);
+  } finally { put.mockRestore(); await releaseTestAccounts(); }
 });
 test('guest/A/B data and settings remain separate across reopen',async()=>{
   const guest=new WorkRepository(await openBrowserDriver('legacy'),true,'guest'),a=new WorkRepository(await openBrowserDriver('space-a'),false,'alice'),b=new WorkRepository(await openBrowserDriver('space-b'),false,'bob');
