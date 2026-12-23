@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -13,7 +13,33 @@ let root: ReturnType<typeof createRoot>;
 let value: Clip | null;
 const get = mock(async (_id: string): Promise<Clip | null> => value);
 const store = { get } as TimelapseStore;
-const globals = { window: browser, document: browser.document, Event: browser.Event, IS_REACT_ACT_ENVIRONMENT: true };
+// Leave the event loop used by React's act() and BroadcastChannel on real time.
+let now = 0, nextId = 0;
+const pending = new Map<number, { at: number; run: () => void; interval?: number }>();
+function schedule(run: () => void, delay = 0, interval?: number) {
+  const id = ++nextId;
+  pending.set(id, { at: now + delay, run, interval });
+  return id;
+}
+const cancel = (id: number) => pending.delete(id);
+const globals = {
+  window: browser, document: browser.document, Event: browser.Event, IS_REACT_ACT_ENVIRONMENT: true,
+  setTimeout: schedule, clearTimeout: cancel,
+  setInterval: (run: () => void, delay: number) => schedule(run, delay, delay), clearInterval: cancel,
+};
+async function advance(ms: number) {
+  const end = now + ms;
+  for (;;) {
+    const next = [...pending].sort((a, b) => a[1].at - b[1].at)[0];
+    if (!next || next[1].at > end) break;
+    const [id, timer] = next;
+    now = timer.at;
+    if (timer.interval) timer.at += timer.interval;
+    else pending.delete(id);
+    await act(async () => timer.run());
+  }
+  now = end;
+}
 let originalGlobals: Map<string, PropertyDescriptor | undefined>;
 let previousSpace: string;
 
@@ -22,7 +48,7 @@ beforeEach(() => {
   Object.assign(globalThis, globals);
   previousSpace = activeSpace();
   setActiveSpace('clip-test');
-  jest.useFakeTimers();
+  now = 0;
   host = document.createElement('div');
   root = createRoot(host);
   value = null;
@@ -30,7 +56,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(() => root.unmount());
-  jest.useRealTimers();
+  pending.clear();
   setActiveSpace(previousSpace);
   for (const [name, descriptor] of originalGlobals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -44,7 +70,6 @@ function Probe({ id }: { id: string }) {
   return <output>{error || (clip === undefined ? 'loading' : clip?.state ?? 'missing')}</output>;
 }
 const render = (id = 'session') => act(async () => root.render(<Probe id={id} />));
-const advance = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
 
 for (const state of [null, 'ready', 'partial', 'failed'] as const) {
   test(`idle ${state ?? 'missing'} clip is read once over 60 seconds`, async () => {
@@ -61,7 +86,9 @@ test('a temporary read failure retries, follows a recording and stops after fina
   await render();
   expect(host.textContent).toContain('読み込めませんでした');
   value = clip('recording');
-  await advance(1500);
+  await advance(1499);
+  expect(get).toHaveBeenCalledTimes(1);
+  await advance(1);
   expect(host.textContent).toBe('recording');
   await advance(1500);
   value = clip('ready');
