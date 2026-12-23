@@ -58,7 +58,7 @@
     "happy-dom": "21.0.4",
     "miniflare": "5.20261101.0-beta",
     "typescript": "~5.8.3",
-    "vite": "^7.3.7"
+    "vite": "^7.3.8"
   },
   "engines": {
     "node": ">=24.22.0"

@@ -1,7 +1,7 @@
 import { scopedDatabase } from '../accounts/localScope';
 import type { AnalysisTicket } from '../accounts/types';
 import { normalizeCharacterId } from '../characters/characterIds';
-import { chooseReward, DEFAULT_TIMER, EMPTY_COLLECTION, normalizeTimer, type Card, type Collection, type Session, type TimerSettings } from './model';
+import { captureCheckpoint, chooseReward, DEFAULT_TIMER, EMPTY_COLLECTION, normalizeTimer, type Card, type Collection, type Session, type TimerSettings } from './model';
 
 type ExpectedCardView = { owner: string; visibleIds: string[] };
 
@@ -211,6 +211,11 @@ export class WorkRepository {
   }
   async session(id: string) { const value=await this.driver.session(id);return value&&this.visible(value)?value:null; }
   checkpoint(session: Session) { return this.driver.checkpoint(structuredClone(session)); }
+  prepareCheckpoint(session: Session, now = Date.now()) {
+    // The queue owns this snapshot. The live session may change before the write begins.
+    const snapshot = captureCheckpoint(session, now);
+    return () => this.driver.checkpoint(snapshot);
+  }
   private async commitView(stored: Collection, visible: Collection, next: Collection, session?: Session) {
     const view = this.owner && stored.cards.length
       ? { owner: this.owner, visibleIds: visible.cards.map(card => card.measurementId) }
@@ -255,13 +260,17 @@ export class WorkRepository {
   async finish(input: Session, catalogIds: string[], developerAccess: boolean | (() => Promise<boolean>) = false) {
     let authorized: boolean | undefined;
     if (!this.visible(input)) throw new Error('他のアカウントの記録は変更できません。');
+    const snapshot = structuredClone(input);
     for (let attempt = 0; attempt < 8; attempt++) {
       const stored = await this.storedCollection();
       const current = await this.visibleCollection(stored);
-      const existing = await this.driver.session(input.id);
+      const existing = await this.driver.session(snapshot.id);
       if (existing && !this.visible(existing)) throw new Error('他のアカウントの記録は変更できません。');
       if (existing && ['completed', 'interrupted'].includes(existing.status) && !existing.legacy) return { session: existing, collection: current };
-      const session = structuredClone(input); const next = structuredClone(current); next.revision += 1;
+      // Only the reward depends on the collection revision. Reuse the captured samples on retry.
+      const session = { ...snapshot };
+      const next = structuredClone(current);
+      next.revision += 1;
       if (session.rewardQualified && session.generation === current.generation) {
         if (current.nextRewardId && authorized === undefined) {
           authorized = typeof developerAccess === 'function' ? await developerAccess() : developerAccess;

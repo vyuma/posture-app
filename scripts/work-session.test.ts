@@ -91,10 +91,10 @@ describe('atomic local history and collection', () => {
     run(session, 2);
     pauseSession(session, good);
     run(session, 3);
-    const checkpoint = captureCheckpoint(session, start + 8_000);
+    const save = repo.prepareCheckpoint(session, start + 8_000);
     // A queued write owns the captured values, even if the live clock advances.
     run(session, 2);
-    await repo.checkpoint(checkpoint);
+    await save();
     const reopened = new WorkRepository(driver);
     await reopened.recover();
     const recovered = await reopened.session(session.id);

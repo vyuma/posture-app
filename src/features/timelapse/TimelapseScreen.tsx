@@ -6,6 +6,8 @@ import { character } from '../work/CharacterCard';
 import type { Session } from '../work/model';
 import { videoTime, type TimelapseSettings } from './model';
 import { useClip } from './useClip';
+import { activeSpace } from '../accounts/localScope';
+import { acquireMediaUse } from './mediaRecovery';
 import { openTimelapseStore } from './platform';
 import type { MediaFile, PreparedShare, TimelapseStore } from './storage';
 import { exportVideo } from './exportVideo';
@@ -40,7 +42,10 @@ export function TimelapseScreen({ session, settings, onClose, onHome, store: sup
     const controller = new AbortController(); exportController.current = controller;
     let cancelled = false, media: MediaFile | undefined, store: TimelapseStore | undefined;
     let output: Awaited<ReturnType<typeof exportVideo>> | undefined, preview: typeof output;
+    const space = activeSpace();
+    let releaseFiles: (() => void) | undefined;
     const release = () => {
+      releaseFiles?.();
       media?.release(); media = undefined;
       if (preview?.temporary && store) { void store.releaseExport(preview.name).catch(() => {}); preview = undefined; }
       if (output?.temporary && store) { void store.releaseExport(output.name).catch(() => {}); output = undefined; }
@@ -48,7 +53,9 @@ export function TimelapseScreen({ session, settings, onClose, onHome, store: sup
     setReady(false); setSource(''); setAt(0); setDuration(0); setError(''); setProgress(0);
     void (async () => {
       try {
-        store = supplied ?? await openTimelapseStore();
+        releaseFiles = await acquireMediaUse(space);
+        controller.signal.throwIfAborted();
+        store = supplied ?? await openTimelapseStore(space);
         const reducedPreview = reducedMotion && settings.includePet;
         output = await exportVideo(store, clip, settings, session.acquiredCharacterId, controller.signal, value => { if (!cancelled) setProgress(value * (reducedPreview ? .5 : 1)); });
         controller.signal.throwIfAborted();

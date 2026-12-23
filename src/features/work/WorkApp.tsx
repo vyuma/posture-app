@@ -26,14 +26,15 @@ import { catalog } from './CharacterCard';
 import { isDesktop, openWorkRepository, publishWidget, subscribeWidgetActions } from './platform';
 import type { WorkRepository } from './repository';
 import { acquireMeasurementLock } from './measurementLock';
-import { beginCalibration, captureCheckpoint, createSession, DEFAULT_TIMER, endCalibration, finishSession, NO_READING, type Baseline, type Card, type Collection, type Reading, type Session, type TimerSettings as Settings } from './model';
+import { beginCalibration, createSession, DEFAULT_TIMER, endCalibration, finishSession, NO_READING, type Baseline, type Card, type Collection, type Reading, type Session, type TimerSettings as Settings } from './model';
 import '../../styles/base.css';
 import '../../styles/onboarding.css';
 import './work.css';
 import { advanceWithRestCue } from './sessionSound';
 import { applyPlaybackAction, type PlaybackAction } from './sessionPlayback';
 import { loadTimelapseSettings, saveTimelapseSettings, type TimelapseSettings as VideoSettings } from '../timelapse/model';
-import { TimelapseRecorder, recordingAllowed } from '../timelapse/recorder';
+import { recoverTimelapses } from '../timelapse/mediaRecovery';
+import { useTimelapseRecording } from '../timelapse/useTimelapseRecording';
 import { openTimelapseStore } from '../timelapse/platform';
 import { activeSpace } from '../accounts/localScope';
 import { cleanResetTimelapses, resetCollectionAndTimelapses } from './collectionReset';
@@ -62,10 +63,8 @@ function WorkAppContent() {
   const [detail, setDetail] = useState<Session | null>(null); const [dialog, setDialog] = useState<'reset' | 'finish' | 'sound' | 'settings' | null>(() => /[?&](settings|profile)=/.test(location.search) || new URLSearchParams(location.search).get('account')==='error' ? 'settings' : null);
   useEffect(()=>{if(accounts.homeRevision){setDialog(null);setScreen('home');}},[accounts.homeRevision]);
   const [legal, setLegal] = useState<LegalPage | null>(null);
-  const [recording, setRecording] = useState(false);
   const [videoSettings, setVideoSettings] = useState(loadTimelapseSettings);
   const [timelapse, setTimelapse] = useState<Session | null>(null);
-  const recorder = useRef<TimelapseRecorder | null>(null); const recordingSession = useRef<string | null>(null);
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false);
   const [widgetEnabled, setWidgetEnabled] = useState(true);
   const [cleanupPending, setCleanupPending] = useState(false);
@@ -86,74 +85,11 @@ function WorkAppContent() {
   const refresh = useCallback(() => { if (live.current) setSession({ ...live.current }); }, []);
   const checkpoint = useCallback(() => {
     const current = live.current;
-    if (!current || current.status === 'completed' || current.status === 'interrupted') return;
-    const captured = captureCheckpoint(current);
-    void enqueue(() => repository.current!.checkpoint(captured)).catch(report);
+    const repo = repository.current;
+    if (!repo || !current || current.status === 'completed' || current.status === 'interrupted') return;
+    void enqueue(repo.prepareCheckpoint(current)).catch(report);
   }, [enqueue, report]);
 
-  useEffect(() => {
-    let cancelled = false; mounted.current = true;
-    void (async () => {
-      const release = await acquireMeasurementLock();
-      try {
-        const space = activeSpace();
-        const repo = await openWorkRepository();
-        if (cancelled) return;
-        repository.current = repo;
-        const value = await repo.initialize();
-        const count = release && !cancelled ? await repo.recover() : 0;
-        if (!cancelled && value.timelapseResetGeneration !== undefined) {
-          try { await cleanResetTimelapses(value, () => openTimelapseStore(space)); }
-          catch { if (!cancelled) setCleanupPending(true); }
-        }
-        if (release && !cancelled) await openTimelapseStore(space).then(store => store.recover()).catch(() => setNotice("タイムラプスの保存状態を確認できませんでした。姿勢測定は利用できます。"));
-        if (cancelled) return;
-        setCollection(value);
-        void flushOutbox(repo,accountRef.current.ownerId).catch(()=>{});
-        if (count) setNotice("前回の中断した測定記録を保存しました。新しく測定を始められます。");
-      } finally { release?.(); }
-    })().catch(cause => { if (!cancelled) report(cause); });
-    return () => { cancelled = true; mounted.current = false; void recorder.current?.stop(); releaseMeasurement(); };
-  }, [report, releaseMeasurement]);
-  useEffect(()=>{const send=()=>{if(repository.current)void flushOutbox(repository.current,accountRef.current.ownerId).catch(()=>{});};const timer=setInterval(send,60_000);window.addEventListener('online',send);return()=>{clearInterval(timer);window.removeEventListener('online',send);};},[]);
-  useEffect(() => { configureRecoverySound({ enabled: sound.enabled, src: sound.selectedSound, volume: sound.volume }); saveSoundSettings(sound); }, [sound]);
-  useEffect(() => { const flush = () => checkpoint(); window.addEventListener('pagehide', flush); const interval = setInterval(flush, 5000); return () => { clearInterval(interval); window.removeEventListener('pagehide', flush); }; }, [checkpoint]);
-
-  const finalize = useCallback(async () => {
-    const current = live.current; if (!current || !repository.current || finalizePending.current) return;
-    finalizePending.current = true; setBusy(true); setError('');
-    void recorder.current?.stop();
-    try { const result = await enqueue(() => repository.current!.finish(structuredClone(current), catalogIds, developer.refresh)); live.current = result.session; setSession(result.session); setCollection(result.collection); setDialog(null); setScreen('result'); releaseMeasurement(); void flushOutbox(repository.current!,accountRef.current.ownerId).catch(()=>{}); void publishWidget(null).catch(report); }
-    catch (cause) { report(cause); }
-    finally { finalizePending.current = false; setBusy(false); }
-  }, [enqueue, report, releaseMeasurement, developer.refresh]);
-  useEffect(() => {
-    const interval = setInterval(() => { const current = live.current; if (!current || current.status === 'interrupted') return; if (current.status === 'completed') return;
-      const previousEvents = current.events.length;
-      advanceWithRestCue(current, performance.now(), reading(), playRecoverySound); refresh();
-      if (current.status as Session['status'] === 'completed') void finalize();
-      else if (current.events.length !== previousEvents) { checkpoint(); }
-    }, 250);
-    return () => clearInterval(interval);
-  }, [checkpoint, finalize, reading, refresh]);
-
-  const changePlayback = useCallback((action: PlaybackAction) => {
-    const current = live.current;
-    if (!current || stageRef.current !== 'active') return;
-    if (!applyPlaybackAction(current, action, performance.now(), reading(), playRecoverySound)) return;
-    if (current.status === 'completed') {
-      void finalize();
-      return;
-    }
-    refresh();
-    checkpoint();
-  }, [checkpoint, finalize, reading, refresh]);
-  const togglePlayback = () => changePlayback(live.current?.status === 'paused' ? 'resume' : 'pause');
-  const action = useCallback((name: WidgetAction) => {
-    if (name === 'pause' || name === 'resume') changePlayback(name);
-    else if (name === 'finish') setDialog('finish');
-  }, [changePlayback]);
-  useEffect(() => { let dispose: (() => void) | undefined; let cancelled = false; void subscribeWidgetActions((id, name) => { if (live.current?.id === id && stageRef.current === 'active') action(name); }).then(stop => { if (cancelled) stop(); else dispose = stop; }).catch(report); return () => { cancelled = true; dispose?.(); }; }, [action, report]);
   const speechContext = `${session?.id ?? 'idle'}:${session?.calibrations[session.calibrations.length - 1]?.id ?? 'none'}`;
   const speechMode = screen !== 'active' || !session || session.status === 'completed' ? 'off' : session.status !== 'running' ? 'paused' : session.phase;
   const { bad, speech } = usePostureSpeech(speechContext, speechMode, posture.snapshot, session?.id ?? 'idle');
@@ -172,23 +108,120 @@ function WorkAppContent() {
     speech,
   }), [session, screen, bad, badSince, speech]);
   const widget = widgetEnabled && screen === 'active' && session?.status !== 'completed' ? widgetState : null;
+  const { recording, stopRecording } = useTimelapseRecording({
+    session,
+    widget: widgetState,
+    onScreen: screen === 'active',
+    widgetVisible: widgetEnabled,
+    videoRef: posture.videoRef,
+    enabled: videoSettings.enabled,
+    quality: videoSettings.quality,
+    notify: setNotice,
+  });
+
+  useEffect(() => {
+    let cancelled = false; mounted.current = true;
+    void (async () => {
+      const release = await acquireMeasurementLock();
+      try {
+        const space = activeSpace();
+        const repo = await openWorkRepository();
+        if (cancelled) return;
+        repository.current = repo;
+        const value = await repo.initialize();
+        const count = release && !cancelled ? await repo.recover() : 0;
+        if (!cancelled && value.timelapseResetGeneration !== undefined) {
+          try { await cleanResetTimelapses(value, () => openTimelapseStore(space)); }
+          catch { if (!cancelled) setCleanupPending(true); }
+        }
+        if (release && !cancelled) await recoverTimelapses(space).catch(() => setNotice("タイムラプスの保存状態を確認できませんでした。姿勢測定は利用できます。"));
+        if (cancelled) return;
+        setCollection(value);
+        void flushOutbox(repo,accountRef.current.ownerId).catch(()=>{});
+        if (count) setNotice("前回の中断した測定記録を保存しました。新しく測定を始められます。");
+      } finally { release?.(); }
+    })().catch(cause => { if (!cancelled) report(cause); });
+    return () => { cancelled = true; mounted.current = false; releaseMeasurement(); };
+  }, [report, releaseMeasurement]);
+  useEffect(()=>{const send=()=>{if(repository.current)void flushOutbox(repository.current,accountRef.current.ownerId).catch(()=>{});};const timer=setInterval(send,60_000);window.addEventListener('online',send);return()=>{clearInterval(timer);window.removeEventListener('online',send);};},[]);
+  useEffect(() => { configureRecoverySound({ enabled: sound.enabled, src: sound.selectedSound, volume: sound.volume }); saveSoundSettings(sound); }, [sound]);
+  const measuring = session !== null && session.status !== 'completed' && session.status !== 'interrupted';
+  useEffect(() => {
+    if (!measuring) return;
+    window.addEventListener('pagehide', checkpoint);
+    const interval = setInterval(checkpoint, 5000);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('pagehide', checkpoint);
+    };
+  }, [measuring, checkpoint]);
+
+  const finalize = useCallback(async () => {
+    const current = live.current;
+    const repo = repository.current;
+    if (!current || !repo || finalizePending.current) return;
+    finalizePending.current = true;
+    setSession({ ...current });
+    setBusy(true);
+    setError('');
+    void stopRecording();
+    try {
+      const result = await enqueue(() => repo.finish(current, catalogIds, developer.refresh));
+      live.current = result.session;
+      setSession(result.session);
+      setCollection(result.collection);
+      setDialog(null);
+      setScreen('result');
+      releaseMeasurement();
+      void flushOutbox(repo, accountRef.current.ownerId).catch(() => {});
+      void publishWidget(null).catch(report);
+    } catch (cause) {
+      report(cause);
+    } finally {
+      finalizePending.current = false;
+      setBusy(false);
+    }
+  }, [enqueue, report, releaseMeasurement, developer.refresh, stopRecording]);
+
+  useEffect(() => {
+    if (!measuring) return;
+    const interval = setInterval(() => {
+      const current = live.current;
+      if (!current || current.status === 'completed' || current.status === 'interrupted') return;
+      const wasRunning = current.status === 'running';
+      const previousEvents = current.events.length;
+      advanceWithRestCue(current, performance.now(), wasRunning ? reading() : NO_READING, playRecoverySound);
+      // Pauses and recalibration advance elapsed time only. Their displayed timer stays still.
+      if (!wasRunning) return;
+      if (current.status as Session['status'] === 'completed') {
+        void finalize();
+        return;
+      }
+      refresh();
+      if (current.events.length !== previousEvents) checkpoint();
+    }, 250);
+    return () => clearInterval(interval);
+  }, [measuring, checkpoint, finalize, reading, refresh]);
+
+  const changePlayback = useCallback((action: PlaybackAction) => {
+    const current = live.current;
+    if (!current || stageRef.current !== 'active') return;
+    if (!applyPlaybackAction(current, action, performance.now(), reading(), playRecoverySound)) return;
+    if (current.status === 'completed') {
+      void finalize();
+      return;
+    }
+    refresh();
+    checkpoint();
+  }, [checkpoint, finalize, reading, refresh]);
+  const togglePlayback = () => changePlayback(live.current?.status === 'paused' ? 'resume' : 'pause');
+  const action = useCallback((name: WidgetAction) => {
+    if (name === 'pause' || name === 'resume') changePlayback(name);
+    else if (name === 'finish') setDialog('finish');
+  }, [changePlayback]);
+  useEffect(() => { let dispose: (() => void) | undefined; let cancelled = false; void subscribeWidgetActions((id, name) => { if (live.current?.id === id && stageRef.current === 'active') action(name); }).then(stop => { if (cancelled) stop(); else dispose = stop; }).catch(report); return () => { cancelled = true; dispose?.(); }; }, [action, report]);
   useEffect(() => { void publishWidget(widget).catch(report); }, [widget, report, language]);
   useEffect(() => () => { void publishWidget(null); }, []);
-  useEffect(() => {
-    if (!session || !widgetState || !videoSettings.enabled) return;
-    const active = recordingAllowed(session, screen === 'active');
-    if (active && recordingSession.current !== session.id) {
-      recordingSession.current = session.id;
-      const stream = posture.videoRef.current?.srcObject;
-      if (!(stream instanceof MediaStream)) { setNotice("カメラ映像を記録できません。姿勢測定は続けられます。"); return; }
-      void openTimelapseStore().then(store => {
-        if (!mounted.current || live.current?.id !== session.id || ['completed', 'interrupted'].includes(live.current.status)) return;
-        const instance = new TimelapseRecorder(store, setNotice, notifyClipsChanged, active => { if (mounted.current && recorder.current === instance) setRecording(active); }); recorder.current = instance;
-        instance.update(recordingAllowed(live.current, stageRef.current === 'active'), widgetState, widgetEnabled && stageRef.current === 'active');
-        void instance.begin(session, stream, videoSettings.quality);
-      }).catch(cause => setNotice(cause instanceof Error ? cause.message : "録画を開始できませんでした"));
-    } else recorder.current?.update(active, widgetState, widgetEnabled && stageRef.current === 'active');
-  }, [session, screen, widgetState, widgetEnabled, videoSettings.enabled, videoSettings.quality, posture.videoRef]);
   function changeVideoSettings(value: VideoSettings) { setVideoSettings(value); try { saveTimelapseSettings(value); } catch { setNotice("設定を保存できませんでした。この画面を閉じるまでは適用されます。"); } }
 
   async function changeNextReward(id: string | null) {
@@ -245,7 +278,7 @@ function WorkAppContent() {
       if (!release) throw new Error("別のタブで測定中です。その測定を終了してから、もう一度お試しください。");
       releaseOwner.current = release;
       setCollection(await enqueue(() => repository.current!.timer(remember ? timer : null)));
-      settings.current = timer; live.current = null; recorder.current = null; recordingSession.current = null; setSession(null); primeRecoverySound(); setScreen('prepare');
+      settings.current = timer; live.current = null; setSession(null); primeRecoverySound(); setScreen('prepare');
     } catch (cause) { releaseMeasurement(); report(cause); }
     finally { setBusy(false); }
   }
@@ -258,7 +291,7 @@ function WorkAppContent() {
     const space = activeSpace();
     let committed = false;
     try {
-      await recorder.current?.stop();
+      await stopRecording();
       await enqueue(() => resetCollectionAndTimelapses(repository.current!, () => openTimelapseStore(space), value => {
         committed = true;
         setTimelapse(null);
@@ -267,7 +300,7 @@ function WorkAppContent() {
         setDialog(null);
       }));
       setCleanupPending(false);
-      notifyClipsChanged();
+      notifyClipsChanged(space);
     } catch (cause) {
       if (committed) setCleanupPending(true);
       else report(cause);
@@ -281,11 +314,11 @@ function WorkAppContent() {
     try {
       await cleanResetTimelapses(collection, () => openTimelapseStore(space));
       setCleanupPending(false);
-      notifyClipsChanged();
+      notifyClipsChanged(space);
     } catch { setCleanupPending(true); }
     finally { setBusy(false); }
   }
-  function finish() { const current = live.current; if (!current) return; advanceWithRestCue(current, performance.now(), screen === 'active' ? reading() : NO_READING, playRecoverySound); if (current.status !== 'completed') finishSession(current, undefined, reading()); refresh(); void finalize(); }
+  function finish() { const current = live.current; if (!current) return; advanceWithRestCue(current, performance.now(), screen === 'active' ? reading() : NO_READING, playRecoverySound); if (current.status !== 'completed') finishSession(current, undefined, reading()); void finalize(); }
   function home() { releaseMeasurement(); live.current = null; setSession(null); setDetail(null); setTimelapse(null); setScreen('home'); }
   const transitionRoot = useWorkScreenTransition(collection ? timelapse ? 'timelapse' : screen : null);
   if (!collection) return <main className="work-app work-loading"><Brand /><p role="status">{error || t("記録を読み込んでいます…")}</p>{error && <button className="work-button white" onClick={() => location.reload()}>{t("再読み込み")}</button>}</main>;
