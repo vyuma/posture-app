@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { Widget, type WidgetState, type WidgetAction } from '../features/work/Widget';
 import { widgetPose } from '../features/work/widgetPresentation';
+import '../styles/fonts.css';
 import '../features/work/work.css';
 import './work-overlay.css';
 export function WorkOverlayApp() {

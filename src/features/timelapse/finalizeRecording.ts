@@ -5,11 +5,11 @@ import type { TimelapseStore } from './storage';
 
 /** Rebuild duration/seek metadata by copying encoded packets, never decoding a whole movie. */
 export async function finalizeRecording(store: TimelapseStore, clip: Clip): Promise<Clip> {
-  const bunny = await import('mediabunny');
+  const bunny = await import('./recordingMedia');
   const media = await store.media(clip.file);
   let cleanup: (() => void) | undefined;
   try {
-  const input = new bunny.Input({ source: media.blob ? new bunny.BlobSource(media.blob) : new bunny.UrlSource(media.url), formats: bunny.ALL_FORMATS });
+  const input = bunny.openRecording(media);
   cleanup = () => input.dispose();
   const file = mediaFileName(`${clip.id}-ready`, clip.generation, clip.mime.includes('mp4') ? 'mp4' : 'webm');
   const writer = await store.writer(file, clip.epoch);

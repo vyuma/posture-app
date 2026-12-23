@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -11,11 +11,13 @@ use base64::Engine;
 use serde::Deserialize;
 use sha1::{Digest, Sha1};
 
-use super::state::{timestamp_string, AcquiredCharacterPayload, ErrorResponse, PairingStateHandle};
+use super::broadcast::{
+    broadcast_ws_event, broadcast_ws_state_event, clear_ws_sink, write_websocket_text_frame,
+    WsSink, WS_SINK,
+};
+use super::state::{timestamp_string, ErrorResponse, PairingStateHandle};
 
-type WsSink = Arc<Mutex<Vec<TcpStream>>>;
 type QueryMap = HashMap<String, String>;
-static WS_SINK: OnceLock<WsSink> = OnceLock::new();
 const ACK_TIMEOUT_SEC: u64 = 5;
 const ACK_MAX_RETRY: u32 = 5;
 
@@ -27,7 +29,7 @@ struct AckEventMessage {
     ack_sequence: u64,
 }
 
-pub fn start_pairing_server(state: PairingStateHandle) -> Result<(), String> {
+fn start_pairing_server(state: PairingStateHandle) -> Result<(), String> {
     let listener = TcpListener::bind("0.0.0.0:0").map_err(|error| error.to_string())?;
     let port = listener
         .local_addr()
@@ -205,29 +207,6 @@ fn handle_websocket(
     read_until_socket_closes(stream, peer_addr, state, ws_sink)
 }
 
-/// WS クライアント数（`get_pairing_status` で上書きする）
-pub fn ws_connected_client_count() -> usize {
-    WS_SINK
-        .get()
-        .map(|sink| sink.lock().expect("ws sink poisoned").len())
-        .unwrap_or(0)
-}
-
-/// デスクトップ側のデバッグ操作で接続中のスマホ WebSocket を閉じる
-pub fn disconnect_ws_clients() {
-    if let Some(sink) = WS_SINK.get() {
-        clear_ws_sink(sink);
-    }
-}
-
-fn clear_ws_sink(ws_sink: &WsSink) {
-    let mut clients = ws_sink.lock().expect("ws sink poisoned");
-    for client in clients.iter() {
-        let _ = client.shutdown(std::net::Shutdown::Both);
-    }
-    clients.clear();
-}
-
 /// 読み取り側が終了したら当該ピアの書き込みストリームだけシンクから外す。
 /// HTTP /pair で確立したペア状態は維持し、モバイル再接続時に snapshot で measuring 等を復元できるようにする。
 fn remove_ws_clients_for_peer(ws_sink: &WsSink, peer: SocketAddr) {
@@ -238,65 +217,10 @@ fn remove_ws_clients_for_peer(ws_sink: &WsSink, peer: SocketAddr) {
     });
 }
 
-pub fn broadcast_ws_state_event(state: &PairingStateHandle, event_type: &str) {
-    if let Some(ws_sink) = WS_SINK.get() {
-        let event = state.build_ws_event(event_type);
-        if event_type == "disconnected" {
-            broadcast_ws_event(ws_sink, &event);
-            return;
-        }
-        let sink = ws_sink.clone();
-        thread::spawn(move || broadcast_ws_event(&sink, &event));
-    }
-}
-
-pub fn broadcast_ws_acquired_event(state: &PairingStateHandle, payload: AcquiredCharacterPayload) {
-    if let Some(ws_sink) = WS_SINK.get() {
-        let event = state.create_acquired_event(payload);
-        state.mark_acquired_event_sent(&event.event_id);
-        let sink = ws_sink.clone();
-        thread::spawn(move || broadcast_ws_event(&sink, &event));
-    }
-}
-
-pub fn broadcast_ws_collection_reset(state: &PairingStateHandle, reset: super::state::CollectionReset) {
-    let event = state.create_collection_reset_event(reset);
-    state.mark_acquired_event_sent(&event.event_id);
-    if let Some(sink) = WS_SINK.get() {
-        let sink = sink.clone();
-        thread::spawn(move || broadcast_ws_event(&sink, &event));
-    }
-}
-
-pub fn broadcast_ws_completed_event(
-    state: &PairingStateHandle,
-    result: super::state::CompletedMeasurement,
-) {
-    let event = state.create_completed_event(result);
-    state.mark_acquired_event_sent(&event.event_id);
-    if let Some(sink) = WS_SINK.get() {
-        let sink = sink.clone();
-        thread::spawn(move || broadcast_ws_event(&sink, &event));
-    }
-}
-
 fn broadcast_ws_events<T: serde::Serialize>(ws_sink: &WsSink, events: &[T]) {
     for event in events {
         broadcast_ws_event(ws_sink, event);
     }
-}
-
-fn broadcast_ws_event(ws_sink: &WsSink, event: &impl serde::Serialize) {
-    let payload = match serde_json::to_string(event) {
-        Ok(payload) => payload,
-        Err(error) => {
-            eprintln!("failed to serialize websocket event: {error}");
-            return;
-        }
-    };
-
-    let mut clients = ws_sink.lock().expect("ws sink poisoned");
-    clients.retain_mut(|client| write_websocket_text_frame(client, &payload).is_ok());
 }
 
 fn read_until_socket_closes(
@@ -415,28 +339,6 @@ fn parse_websocket_text_frame(frame: &[u8]) -> Option<String> {
         decoded.push(*byte ^ mask[offset % 4]);
     }
     String::from_utf8(decoded).ok()
-}
-
-fn write_websocket_text_frame(stream: &mut TcpStream, text: &str) -> Result<(), String> {
-    let payload = text.as_bytes();
-    let payload_len = payload.len();
-
-    let mut frame = Vec::with_capacity(payload_len + 10);
-    frame.push(0x81);
-
-    if payload_len <= 125 {
-        frame.push(payload_len as u8);
-    } else if payload_len <= 65535 {
-        frame.push(126);
-        frame.extend_from_slice(&(payload_len as u16).to_be_bytes());
-    } else {
-        frame.push(127);
-        frame.extend_from_slice(&(payload_len as u64).to_be_bytes());
-    }
-
-    frame.extend_from_slice(payload);
-
-    stream.write_all(&frame).map_err(|error| error.to_string())
 }
 
 fn write_ws_event(stream: &mut TcpStream, event: &impl serde::Serialize) -> Result<(), String> {
@@ -619,9 +521,12 @@ fn reason_phrase(status_code: u16) -> &'static str {
     }
 }
 
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pairing::{
+        broadcast_ws_acquired_event, broadcast_ws_collection_reset, broadcast_ws_completed_event,
+        AcquiredCharacterPayload, CollectionReset,
+    };
     use serde_json::{json, Value};
 
     fn connect(port: u16) -> TcpStream {
@@ -666,6 +571,30 @@ mod tests {
         s
     }
     #[test]
+    fn first_delivery_counts_toward_retry_limit_and_reconnect_still_replays() {
+        let state = PairingStateHandle::new();
+        let reset = state.create_collection_reset_event(CollectionReset {
+            source_id: "desktop".into(),
+            measurement_ids: vec!["a".into()],
+        });
+        let wire = serde_json::to_value(&reset).unwrap();
+        let sent = wire["createdAt"].as_str().unwrap().parse::<u64>().unwrap();
+        let retry =
+            |seconds| state.build_retry_due_events(sent + seconds, ACK_TIMEOUT_SEC, ACK_MAX_RETRY);
+        assert!(retry(4).is_empty());
+        for seconds in [5, 10, 15, 20] {
+            let events = retry(seconds);
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].event_id, reset.event_id);
+        }
+        assert!(retry(25).is_empty());
+        assert_eq!(
+            state.build_pending_resend_events()[0].event_id,
+            reset.event_id
+        );
+    }
+
+    #[test]
     fn lan_pair_measure_reward_retry_ack_reconnect_disconnect() {
         let state = PairingStateHandle::new();
         start_pairing_server(state.clone()).unwrap();
@@ -687,6 +616,7 @@ mod tests {
         let mut response = String::new();
         http.read_to_string(&mut response).unwrap();
         assert!(response.contains("\"paired\":true"));
+        assert!(state.get_pairing_status().paired);
         let mut socket = ws(info.port, &info.token);
         assert_eq!(event(&mut socket)["type"], "snapshot");
         state.set_measuring_session_active(true);
@@ -768,20 +698,30 @@ mod tests {
         assert!(state.build_pending_resend_events().is_empty());
         // Phone offline during reset: snapshot and reliable replay both carry durable reset IDs.
         socket.shutdown(std::net::Shutdown::Both).unwrap();
-        broadcast_ws_collection_reset(&state, super::super::state::CollectionReset {
-            source_id: "test-pc".into(), measurement_ids: vec!["test-measurement".into()],
-        });
+        broadcast_ws_collection_reset(
+            &state,
+            CollectionReset {
+                source_id: "test-pc".into(),
+                measurement_ids: vec!["test-measurement".into()],
+            },
+        );
         let mut socket = ws(info.port, &info.token);
         let snapshot = event(&mut socket);
-        assert_eq!(snapshot["collectionReset"]["measurementIds"][0], "test-measurement");
+        assert_eq!(
+            snapshot["collectionReset"]["measurementIds"][0],
+            "test-measurement"
+        );
         assert_eq!(snapshot["measurementId"], "measurement-B");
         assert_eq!(snapshot["measuringSessionActive"], true);
         let reset = event(&mut socket);
         assert_eq!(reset["type"], "collection_reset");
         assert_eq!(reset["requiresAck"], true);
         assert!(!state.ack_event(reset["eventId"].as_str().unwrap(), 0));
-        let retry = state.build_retry_due_events(timestamp_string().parse::<u64>().unwrap() + 6, 5, 5);
-        assert!(retry.iter().any(|event| event.event_id == reset["eventId"].as_str().unwrap()));
+        let retry =
+            state.build_retry_due_events(timestamp_string().parse::<u64>().unwrap() + 6, 5, 5);
+        assert!(retry
+            .iter()
+            .any(|event| event.event_id == reset["eventId"].as_str().unwrap()));
         socket.write_all(&frame(json!({"type":"ack_event", "ackEventId":reset["eventId"], "ackSequence":reset["sequence"], "status":"stored"}))).unwrap();
         socket.write_all(&frame(json!({"type":"ping"}))).unwrap();
         while event(&mut socket)["type"] != "pong" {}
@@ -789,7 +729,10 @@ mod tests {
         // ACK must not remove the reset from snapshots for a later app launch.
         socket.shutdown(std::net::Shutdown::Both).unwrap();
         let mut socket = ws(info.port, &info.token);
-        assert_eq!(event(&mut socket)["collectionReset"]["measurementIds"][0], "test-measurement");
+        assert_eq!(
+            event(&mut socket)["collectionReset"]["measurementIds"][0],
+            "test-measurement"
+        );
         let mut http = connect(info.port);
         write!(
             http,
@@ -799,6 +742,6 @@ mod tests {
         .unwrap();
         assert!(headers(&mut http).contains("200"));
         assert_eq!(event(&mut socket)["type"], "disconnected");
-        assert!(!state.is_paired());
+        assert!(!state.get_pairing_status().paired);
     }
 }

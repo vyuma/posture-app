@@ -4,11 +4,14 @@ import { NativeLogin } from "./NativeLogin";
 import { developerPreviewForPath } from "./developerPreview";
 import ReactDOM from "react-dom/client";
 
-import App from "../src/features/work/WorkApp";
+// Keep the reset and fonts available on every route.
+import "../src/styles/base.css";
 import { DeveloperAccessProvider } from "../src/features/developer/DeveloperAccessContext";
 import { DeveloperLoginPage } from "../src/features/developer/DeveloperLoginPage";
-import { LandingPage } from "../src/features/landing/LandingPage";
 import { LegalPageView } from "../src/features/legal/LegalContent";
+
+const App = React.lazy(() => import("../src/features/work/WorkApp"));
+const LandingPage = React.lazy(() => import("../src/features/landing/LandingPage").then(module => ({ default: module.LandingPage })));
 
 const normalizedPath = window.location.pathname.replace(/\/+$/, "") || "/";
 const isDeveloperLogin = normalizedPath === "/dev/login";
@@ -23,8 +26,8 @@ function RootRoute() {
 
   if (normalizedPath === '/privacy' || normalizedPath === '/support') return <LegalPageView page={normalizedPath === '/privacy' ? 'privacy' : 'support'} />;
 
-  if (WorkPreview && normalizedPath === "/dev/work") return <React.Suspense fallback={null}><WorkPreview /></React.Suspense>;
-  if (TimelapsePreview && normalizedPath === "/dev/timelapse") return <React.Suspense fallback={null}><TimelapsePreview /></React.Suspense>;
+  if (WorkPreview && normalizedPath === "/dev/work") return <WorkPreview />;
+  if (TimelapsePreview && normalizedPath === "/dev/timelapse") return <TimelapsePreview />;
 
   if (isDeveloperLogin) {
     return <DeveloperLoginPage />;
@@ -42,7 +45,7 @@ function RootRoute() {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <DeveloperAccessProvider>
-      <RootRoute />
+      <React.Suspense fallback={null}><RootRoute /></React.Suspense>
     </DeveloperAccessProvider>
   </React.StrictMode>,
 );
