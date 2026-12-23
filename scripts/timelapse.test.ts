@@ -1,10 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { IDBFactory } from 'fake-indexeddb';
 import { clampRect, eventAt, petEvent, replayPet, type Clip } from '../src/features/timelapse/model';
-import { recordingAllowed } from '../src/features/timelapse/recorder';
+import { TimelapseRecorder, recordingAllowed } from '../src/features/timelapse/recorder';
+import * as finalization from '../src/features/timelapse/finalizeRecording';
 import { openBrowserTimelapse } from '../src/features/timelapse/storage';
 import { mediaFileName } from '../src/features/timelapse/mediaGeneration';
 import { openBrowserDriver, WorkRepository } from '../src/features/work/repository';
+import { createSession, DEFAULT_TIMER } from '../src/features/work/model';
 import { cleanResetTimelapses, resetCollectionAndTimelapses } from '../src/features/work/collectionReset';
 import type { WidgetState } from '../src/features/work/Widget';
 
@@ -113,60 +115,170 @@ test('collection reset preserves media on a failed commit, then retries only ret
   }
 });
 
-test('a full disk stops only recording, preserves older clips and releases the cloned camera track', async () => {
-  const { TimelapseRecorder } = await import('../src/features/timelapse/recorder');
-  const { createSession, DEFAULT_TIMER } = await import('../src/features/work/model');
-  const globals = ['MediaRecorder', 'MediaStream', 'matchMedia'] as const;
-  const previous = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
-  let clonedStopped = false, originalStopped = false, writeAttempts = 0;
-  const clone = { readyState: 'live', getSettings: () => ({ width: 1280, height: 720 }), stop: () => { clonedStopped = true; } };
-  const track = { ...clone, clone: () => clone, stop: () => { originalStopped = true; } };
+describe('recording lifecycle', () => {
   class Recorder extends EventTarget {
-    static isTypeSupported() { return true; }
     static latest: Recorder;
-    state = 'inactive'; ondataavailable?: (event: { data: Blob }) => void;
+    static isTypeSupported() { return true; }
+    state = 'inactive';
+    ondataavailable?: (event: { data: Blob }) => void;
     constructor() { super(); Recorder.latest = this; }
     start() { this.state = 'recording'; }
     pause() { this.state = 'paused'; }
     resume() { this.state = 'recording'; }
     stop() { this.state = 'inactive'; queueMicrotask(() => this.dispatchEvent(new Event('stop'))); }
+    emit(value: string) { this.ondataavailable?.({ data: new Blob([value]) }); }
   }
-  const clips = new Map<string, Clip>();
-  const older = { id: 'older', file: 'older.mp4', state: 'ready' } as Clip; clips.set('older', older);
-  const notices: string[] = [];
-  const recordingStates: boolean[] = [];
-  try {
+
+  const globals = ['MediaRecorder', 'MediaStream', 'matchMedia'] as const;
+  let previous: (PropertyDescriptor | undefined)[];
+  beforeEach(() => {
+    previous = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, 'MediaRecorder', { value: Recorder, configurable: true });
     Object.defineProperty(globalThis, 'MediaStream', { value: class {}, configurable: true });
     Object.defineProperty(globalThis, 'matchMedia', { value: () => ({ matches: false }), configurable: true });
+  });
+  afterEach(() => globals.forEach((key, index) => {
+    const descriptor = previous[index];
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }));
+
+  function setup() {
+    const clone = { getSettings: () => ({ width: 1280, height: 720 }), stop: mock(() => {}) };
+    const track = { ...clone, readyState: 'live', clone: mock(() => clone), stop: mock(() => {}) };
+    const stream = { getVideoTracks: () => [track] } as unknown as MediaStream;
+    const writer = { write: mock(async (_data: Uint8Array) => {}), close: mock(async () => {}), abort: async () => {} };
+    const clips = new Map<string, Clip>();
     const store = {
-      epoch: async () => 0, get: async (id: string) => clips.get(id) ?? null,
-      put: async (clip: Clip) => { clips.set(clip.id, structuredClone(clip)); },
-      writer: async () => ({ write: async () => { writeAttempts++; throw new DOMException('Full', 'QuotaExceededError'); }, close: async () => {}, abort: async () => {} }),
-      media: async () => { throw new Error('No readable new media'); }, remove: async () => { throw new Error('Must not delete any old video'); },
-      clear: async () => {}, recover: async () => {}, deliver: async () => '', releaseExport: async () => {},
+      epoch: mock(async () => 0), get: async (id: string) => clips.get(id) ?? null,
+      put: mock(async (clip: Clip) => { clips.set(clip.id, structuredClone(clip)); }),
+      writer: mock(async (_name: string) => writer), remove: mock(async (_name: string) => {}),
+      media: async () => { throw new Error('No readable new media'); },
+      clear: async () => {}, clearBefore: async () => {}, recover: async () => {}, deliver: async () => '', releaseExport: async () => {},
     };
+    const notify = mock((_message: string) => {}), states: boolean[] = [];
+    const recording = new TimelapseRecorder(store, notify, () => {}, active => states.push(active));
+    const session = { id: 'new-recording', generation: 2 };
+    recording.update(true, widget, true);
+    return { recording, stream, session, track, clone, writer, clips, store, notify, states };
+  }
+
+  test('recording status follows capture; a full disk releases only the cloned camera track', async () => {
+    const { recording, stream, states, writer, clips, clone, track, notify } = setup();
     const baseline = { stats: {}, headWidthRatio: null } as Parameters<typeof createSession>[3];
     const session = createSession('new-recording', DEFAULT_TIMER, 0, baseline);
-    const recording = new TimelapseRecorder(store, message => notices.push(message), () => {}, active => recordingStates.push(active));
-    recording.update(true, widget, true);
-    expect(recordingStates).toEqual([]); // Settings / intention alone must not claim capture started.
-    await recording.begin(session, { getVideoTracks: () => [track] } as unknown as MediaStream, 720);
-    expect(recordingStates).toEqual([true]);
+    const older = { id: 'older', file: 'older.mp4', state: 'ready' } as Clip; clips.set('older', older);
+    writer.write.mockRejectedValue(new DOMException('Full', 'QuotaExceededError'));
+    expect(states).toEqual([]);
+    await recording.begin(session, stream, 720);
+    expect(states).toEqual([true]);
     recording.update(false, widget, true);
     expect(Recorder.latest.state).toBe('paused');
-    expect(recordingStates).toEqual([true, false]);
     recording.update(false, widget, true);
     recording.update(true, widget, true);
-    expect(recordingStates).toEqual([true, false, true]);
-    Recorder.latest.ondataavailable?.({ data: new Blob(['encoded packet']) });
-    await new Promise(resolve => setTimeout(resolve, 0)); await recording.stop();
-    expect(writeAttempts).toBe(1);
+    expect(states).toEqual([true, false, true]);
+    Recorder.latest.emit('encoded packet');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await recording.stop();
+    expect(writer.write).toHaveBeenCalledTimes(1);
     expect(clips.get('older')).toBe(older);
     expect(clips.get(session.id)?.state).toBe('failed');
     expect(session.status).toBe('running');
-    expect(originalStopped).toBe(false); expect(clonedStopped).toBe(true);
-    expect(notices.join('')).toContain('録画のみ停止');
-    expect(recordingStates).toEqual([true, false, true, false]);
-  } finally { globals.forEach((key, index) => { const descriptor = previous[index]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }); }
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(clone.stop).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls.flat().join('')).toContain('録画のみ停止');
+    expect(states).toEqual([true, false, true, false]);
+  });
+
+  test('the retained bytes stop at the first failed chunk, even when later chunks are queued', async () => {
+    const { recording, session, stream, writer, clips } = setup();
+    const saved: number[] = [];
+    writer.write.mockImplementation(async data => {
+      if (data[0] === 66) throw new Error('Write failed');
+      saved.push(...data);
+    });
+    await recording.begin(session, stream, 720);
+    for (const chunk of ['A', 'B', 'C']) Recorder.latest.emit(chunk);
+    await recording.stop();
+    expect(saved).toEqual([65]);
+    expect(writer.write).toHaveBeenCalledTimes(2);
+    expect(clips.get(session.id)).toMatchObject({ state: 'partial', bytes: 1 });
+  });
+
+  test('exceeding the byte limit drains the queued prefix and ignores the final recorder event', async () => {
+    const { recording, session, stream, writer, clips } = setup();
+    await recording.begin(session, stream, 720);
+    Recorder.latest.emit('A');
+    const oversized = new Blob();
+    Object.defineProperty(oversized, 'size', { value: 32 * 1024 * 1024 });
+    Recorder.latest.ondataavailable?.({ data: oversized });
+    Recorder.latest.emit('C');
+    await recording.stop();
+    expect(writer.write).toHaveBeenCalledTimes(1);
+    expect(clips.get(session.id)).toMatchObject({ state: 'partial', bytes: 1 });
+  });
+
+  test('finishing while reading the epoch never opens a file or claims the camera', async () => {
+    const { recording, session, stream, track, store } = setup();
+    const epoch = Promise.withResolvers<number>();
+    store.epoch.mockReturnValue(epoch.promise);
+    const opening = recording.begin(session, stream, 720);
+    const stopping = recording.stop();
+    epoch.resolve(0);
+    await Promise.all([opening, stopping]);
+    expect(store.writer).not.toHaveBeenCalled();
+    expect(store.put).not.toHaveBeenCalled();
+    expect(track.clone).not.toHaveBeenCalled();
+  });
+
+  test('finishing while opening the writer closes it once and removes the empty file', async () => {
+    const { recording, session, stream, track, writer, store, clips } = setup();
+    const requested = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<typeof writer>();
+    store.writer.mockImplementation(() => { requested.resolve(); return opened.promise; });
+    const opening = recording.begin(session, stream, 720);
+    await requested.promise;
+    const stopping = recording.stop();
+    expect(recording.stop()).toBe(stopping);
+    opened.resolve(writer);
+    await Promise.all([opening, stopping]);
+    expect(writer.close).toHaveBeenCalledTimes(1);
+    expect(store.remove).toHaveBeenCalledWith('new-recording-g2.mp4');
+    expect(track.clone).not.toHaveBeenCalled();
+    expect(clips.get(session.id)).toMatchObject({ state: 'failed', bytes: 0 });
+  });
+
+  test('commits the finalized file once before removing the original', async () => {
+    const { recording, session, stream, store, clips } = setup();
+    const completed = 'new-recording-ready-g2.mp4';
+    const remux = spyOn(finalization, 'finalizeRecording').mockImplementation(async (_store, clip) => ({ ...clip, file: completed }));
+    try {
+      let savedBeforeRemoval: string | undefined;
+      store.remove.mockImplementation(async () => { savedBeforeRemoval = clips.get(session.id)?.file; });
+      await recording.begin(session, stream, 720);
+      Recorder.latest.emit('A');
+      await recording.stop();
+      expect(remux).toHaveBeenCalledTimes(1);
+      expect(store.put.mock.calls.filter(([clip]) => clip.file === completed)).toHaveLength(1);
+      expect(store.remove).toHaveBeenCalledWith('new-recording-g2.mp4');
+      expect(savedBeforeRemoval).toBe(completed);
+    } finally { remux.mockRestore(); }
+  });
+
+  test('keeps the original when the finalized metadata cannot be saved', async () => {
+    const { recording, session, stream, store, clips } = setup();
+    const completed = 'new-recording-ready-g2.mp4';
+    const remux = spyOn(finalization, 'finalizeRecording').mockImplementation(async (_store, clip) => ({ ...clip, file: completed }));
+    try {
+      store.put.mockImplementation(async clip => {
+        if (clip.file === completed) throw new Error('Commit failed');
+        clips.set(clip.id, structuredClone(clip));
+      });
+      await recording.begin(session, stream, 720);
+      Recorder.latest.emit('A');
+      await recording.stop();
+      expect(store.remove.mock.calls).toEqual([[completed]]);
+      expect(clips.get(session.id)).toMatchObject({ file: 'new-recording-g2.mp4', state: 'partial', bytes: 1 });
+    } finally { remux.mockRestore(); }
+  });
 });

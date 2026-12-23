@@ -47,6 +47,15 @@ test('reduced-motion preview remains separate from saved animation and responds 
 
 test('repeated preference changes retain every cleanup while a download is awaiting its save dialog', async () => {
   const released: string[] = [];
+  const previousLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  let activeUses = 0;
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    async request(name: string, options: LockOptions, run: LockGrantedCallback) {
+      if (options.mode !== 'shared') return run(activeUses ? null : { name } as Lock);
+      activeUses++;
+      try { return await run({ name } as Lock); } finally { activeUses--; }
+    },
+  } });
   let finishDelivery: (value: string) => void = () => {};
   const store = {
     media: async (name: string) => ({ url: `https://example.test/${name}`, release() {} }),
@@ -62,8 +71,16 @@ test('repeated preference changes retain every cleanup while a download is await
     await act(() => { preference.matches = true; listeners.forEach(fn => fn()); });
     expect(encoded).toEqual([false, true, false, false, true]);
     expect(released).toEqual([]);
+    expect(activeUses).toBe(3);
     await act(async () => { finishDelivery(''); });
+    expect(activeUses).toBe(1);
     expect(released.sort()).toEqual(['export-1-false.mp4', 'export-2-true.mp4', 'export-3-false.mp4']);
-  } finally { await act(() => root.unmount()); host.remove(); }
+  } finally {
+    await act(() => root.unmount());
+    host.remove();
+    if (previousLocks) Object.defineProperty(navigator, 'locks', previousLocks);
+    else Reflect.deleteProperty(navigator, 'locks');
+  }
+  expect(activeUses).toBe(0);
   expect(released).toHaveLength(5);
 });

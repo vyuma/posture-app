@@ -41,24 +41,27 @@ export class TimelapseRecorder {
     if (active !== this.reportedRecording) { this.reportedRecording = active; this.onRecordingChange(active); }
   }
   get seconds() { return this.elapsed + (this.recording ? (performance.now() - this.clockStart) / 1000 : 0); }
-  begin(session: Session, source: MediaStream, quality: number) {
-    this.startTask = this.start(session, source, quality);
-    return this.startTask;
+  begin(session: Pick<Session, 'id' | 'generation'>, source: MediaStream, quality: number) {
+    if (this.stopped) return Promise.resolve();
+    return this.startTask ??= this.start(session, source, quality);
   }
-  private async start(session: Session, source: MediaStream, quality: number) {
+  private async start(session: Pick<Session, 'id' | 'generation'>, source: MediaStream, quality: number) {
     try {
       const sourceTrack = source.getVideoTracks()[0];
       if (!sourceTrack || sourceTrack.readyState !== 'live') throw new Error('カメラ映像を記録できません。姿勢測定は続けられます。');
-      this.track = sourceTrack.clone();
       const mime = recordingMime();
-      const actual = this.track.getSettings();
+      const actual = sourceTrack.getSettings();
       const epoch = await this.store.epoch();
+      if (this.stopped) return;
       const file = mediaFileName(session.id, session.generation, mime.includes('mp4') ? 'mp4' : 'webm');
       this.clip = { id: session.id, sessionId: session.id, generation: session.generation, epoch, state: 'recording', mime, file,
         width: actual.width ?? 1280, height: actual.height ?? 720, duration: 0, bytes: 0, createdAt: new Date().toISOString(), events: [], assetVersion: ASSET_VERSION };
-      this.writer = await this.store.writer(file, epoch);
       await this.store.put(this.clip);
-      if (this.stopped) { await this.writer.close(); this.track.stop(); return; }
+      if (this.stopped) return;
+      this.writer = await this.store.writer(file, epoch);
+      if (this.stopped) return;
+      if (sourceTrack.readyState !== 'live') throw new Error('カメラ映像を記録できません。姿勢測定は続けられます。');
+      this.track = sourceTrack.clone();
       this.recorder = new MediaRecorder(new MediaStream([this.track]), { mimeType: mime, videoBitsPerSecond: quality === 1080 ? 4_000_000 : 2_000_000 });
       this.recorder.ondataavailable = event => this.chunk(event.data);
       this.recorder.onerror = () => this.fail('録画エラーが発生しました。保存済みの映像を残して、姿勢測定を続けます。');
@@ -102,10 +105,16 @@ export class TimelapseRecorder {
   }
   private chunk(blob: Blob) {
     if (!blob.size || this.storageFailed) return;
-    if (this.pendingBytes + blob.size > 32 * 1024 * 1024) { this.fail('保存が追いつかないため録画を停止しました。姿勢測定は続けられます。'); return; }
+    if (this.pendingBytes + blob.size > 32 * 1024 * 1024) {
+      // Keep the queued prefix, but never append data after the dropped chunk.
+      this.recorder!.ondataavailable = null;
+      this.fail('保存が追いつかないため録画を停止しました。姿勢測定は続けられます。');
+      return;
+    }
     this.pendingBytes += blob.size;
     this.writes = this.writes.then(async () => {
       try {
+        if (this.storageFailed) return;
         for (let offset = 0; offset < blob.size; offset += 512 * 1024) {
           const data = new Uint8Array(await blob.slice(offset, offset + 512 * 1024).arrayBuffer());
           await this.writer!.write(data); this.clip!.bytes += data.length;
@@ -134,24 +143,34 @@ export class TimelapseRecorder {
       recorder.addEventListener('stop', () => { clearTimeout(timeout); resolve(); }, { once: true });
       recorder.stop();
     });
+    if (recorder) recorder.ondataavailable = null;
     this.track?.stop();
     await this.writes;
     try {
       await this.writer?.close();
       if (this.clip) {
-        this.clip.duration = this.elapsed;
-        this.clip.state = this.clip.bytes ? this.failed ? 'partial' : 'ready' : 'failed';
-        if (this.clip.bytes && !this.storageFailed) {
-          const original = this.clip.file;
-          try {
-            const completed = await finalizeRecording(this.store, this.clip);
-            await this.store.put(completed); this.clip = completed;
-            await this.store.remove(original);
-          } catch { this.clip.state = 'partial'; this.clip.error = '映像の整理を完了できませんでした。保存できた原本を保持しています。'; }
-        }
-        await this.store.put(this.clip);
+        await this.saveClip(this.clip);
+        if (!recorder && this.writer) await this.store.remove(this.clip.file);
       }
     } catch { this.notify('動画の保存を完了できませんでした。姿勢・カードの記録は保存されます。'); }
     this.changed();
+  }
+  private async saveClip(clip: Clip) {
+    clip.duration = this.elapsed;
+    clip.state = clip.bytes ? this.failed ? 'partial' : 'ready' : 'failed';
+    if (!clip.bytes || this.storageFailed) {
+      await this.store.put(clip);
+      return;
+    }
+    let completed: Clip | undefined;
+    try {
+      completed = await finalizeRecording(this.store, clip);
+      await this.store.put(completed);
+    } catch {
+      await this.store.put({ ...clip, state: 'partial', error: '映像の整理を完了できませんでした。保存できた原本を保持しています。' });
+      if (completed) await this.store.remove(completed.file);
+      return;
+    }
+    await this.store.remove(clip.file);
   }
 }
