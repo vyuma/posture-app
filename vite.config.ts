@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
+import { clientChunks } from "./vite.client-chunks";
 
 const host = process.env.TAURI_DEV_HOST;
 const VIRTUAL_SOUND_OPTIONS_ID = "virtual:sound-options";
@@ -64,6 +65,7 @@ export default defineConfig(async () => ({
   },
   build: {
     rollupOptions: {
+      output: { manualChunks: clientChunks },
       input: {
         main: path.resolve(__dirname, "index.html"),
         overlay: path.resolve(__dirname, "overlay.html"),

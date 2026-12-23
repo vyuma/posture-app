@@ -5,6 +5,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::HashMap;
 
 use super::types::{DesktopPairingStatus, PairingInfo};
@@ -29,10 +30,12 @@ struct PairingState {
     is_bad_posture: bool,
     /// PC で良い姿勢登録（キャリブレーション）中は true（スマホの登録中 UI と同期）
     good_posture_registration_active: bool,
+    #[cfg(test)]
     pending_acks: HashMap<String, PendingAckRecord>,
     collection_reset: Option<CollectionReset>,
 }
 
+#[cfg(test)]
 #[derive(Clone)]
 struct PendingAckRecord {
     event_type: String,
@@ -46,6 +49,7 @@ struct PendingAckRecord {
     failed_at: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponse {
@@ -53,6 +57,7 @@ pub struct HealthResponse {
     server_time: String,
 }
 
+#[cfg(test)]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairResponse {
@@ -70,6 +75,7 @@ pub struct DisconnectResponse {
     disconnected_at: String,
 }
 
+#[cfg(test)]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorResponse {
@@ -195,15 +201,11 @@ impl PairingStateHandle {
                 measuring_session_active: false,
                 is_bad_posture: false,
                 good_posture_registration_active: false,
+                #[cfg(test)]
                 pending_acks: HashMap::new(),
                 collection_reset: None,
             })),
         }
-    }
-
-    pub fn set_port(&self, port: u16) {
-        let mut state = self.inner.lock().expect("pairing state poisoned");
-        state.port = port;
     }
 
     pub fn get_pairing_info(&self) -> PairingInfo {
@@ -224,34 +226,6 @@ impl PairingStateHandle {
             device_name: state.device_name.clone(),
             last_seen_at: state.last_seen_at.clone(),
             ws_client_count: 0,
-        }
-    }
-
-    /// 診断・将来コマンド用（WS 切断時はペア状態を維持するため server 側では未使用）
-    #[allow(dead_code)]
-    pub fn is_paired(&self) -> bool {
-        self.inner.lock().expect("pairing state poisoned").paired
-    }
-
-    pub fn matches_token(&self, token: &str) -> bool {
-        let state = self.inner.lock().expect("pairing state poisoned");
-        state.token == token
-    }
-
-    pub fn pair_device(&self, device_name: String) -> PairResponse {
-        let now = timestamp_string();
-        let mut state = self.inner.lock().expect("pairing state poisoned");
-
-        state.paired = true;
-        state.device_name = Some(device_name.clone());
-        state.last_seen_at = Some(now.clone());
-        state.last_sequence += 1;
-
-        PairResponse {
-            ok: true,
-            paired: true,
-            device_name,
-            paired_at: now,
         }
     }
 
@@ -339,43 +313,101 @@ impl PairingStateHandle {
         let event = ReliableWsEvent {
             r#type: event_type.to_string(),
             collection_reset: state.collection_reset.clone(),
-            event_id: event_id.clone(),
+            event_id,
             sequence,
             requires_ack: true,
             paired: state.paired,
             device_name: state.device_name.clone(),
             last_seen_at: state.last_seen_at.clone(),
-            created_at: created_at.clone(),
+            created_at,
             measurement_id: state.measurement_id.clone(),
             measuring_session_active,
             is_bad_posture: state.is_bad_posture,
             good_posture_registration_active,
-            payload: payload.clone(),
-            result: result.clone(),
+            payload,
+            result,
         };
+        // The listener owns retries. Without it there is no peer to acknowledge this data.
+        #[cfg(test)]
         state.pending_acks.insert(
-            event_id.clone(),
+            event.event_id.clone(),
             PendingAckRecord {
-                event_type: event_type.to_string(),
-                result: result.clone(),
-                event_id,
+                event_type: event.r#type.clone(),
+                result: event.result.clone(),
+                event_id: event.event_id.clone(),
                 sequence,
-                payload,
-                sent_count: 0,
-                last_sent_at: None,
-                created_at,
+                payload: event.payload.clone(),
+                sent_count: 1,
+                last_sent_at: Some(event.created_at.clone()),
+                created_at: event.created_at.clone(),
                 failed_at: None,
             },
         );
         event
     }
 
-    pub fn mark_acquired_event_sent(&self, event_id: &str) {
+    pub fn create_collection_reset_event(&self, mut reset: CollectionReset) -> ReliableWsEvent {
+        {
+            let mut state = self.inner.lock().expect("pairing state poisoned");
+            if let Some(previous) = &state.collection_reset {
+                if previous.source_id == reset.source_id {
+                    reset
+                        .measurement_ids
+                        .extend(previous.measurement_ids.clone());
+                }
+            }
+            reset.measurement_ids.sort();
+            reset.measurement_ids.dedup();
+            state.collection_reset = Some(reset);
+        }
+        // Keep completed results: only collection ownership is reset, not measurement history.
+        self.create_reliable_event("collection_reset", None, None)
+    }
+
+    pub fn build_ws_event(&self, event_type: &str) -> WsEvent {
+        let state = self.inner.lock().expect("pairing state poisoned");
+        WsEvent {
+            r#type: event_type.to_string(),
+            collection_reset: state.collection_reset.clone(),
+            sequence: state.last_sequence,
+            paired: state.paired,
+            device_name: state.device_name.clone(),
+            last_seen_at: state.last_seen_at.clone(),
+            created_at: timestamp_string(),
+            measurement_id: state.measurement_id.clone(),
+            measuring_session_active: state.measuring_session_active,
+            is_bad_posture: state.is_bad_posture,
+            good_posture_registration_active: state.good_posture_registration_active,
+        }
+    }
+}
+
+#[cfg(test)]
+impl PairingStateHandle {
+    pub fn set_port(&self, port: u16) {
         let mut state = self.inner.lock().expect("pairing state poisoned");
-        if let Some(record) = state.pending_acks.get_mut(event_id) {
-            record.sent_count = record.sent_count.saturating_add(1);
-            record.last_sent_at = Some(timestamp_string());
-            record.failed_at = None;
+        state.port = port;
+    }
+
+    pub fn matches_token(&self, token: &str) -> bool {
+        let state = self.inner.lock().expect("pairing state poisoned");
+        state.token == token
+    }
+
+    pub fn pair_device(&self, device_name: String) -> PairResponse {
+        let now = timestamp_string();
+        let mut state = self.inner.lock().expect("pairing state poisoned");
+
+        state.paired = true;
+        state.device_name = Some(device_name.clone());
+        state.last_seen_at = Some(now.clone());
+        state.last_sequence += 1;
+
+        PairResponse {
+            ok: true,
+            paired: true,
+            device_name,
+            paired_at: now,
         }
     }
 
@@ -495,39 +527,6 @@ impl PairingStateHandle {
         HealthResponse {
             ok: true,
             server_time: timestamp_string(),
-        }
-    }
-
-    pub fn create_collection_reset_event(&self, mut reset: CollectionReset) -> ReliableWsEvent {
-        {
-            let mut state = self.inner.lock().expect("pairing state poisoned");
-            if let Some(previous) = &state.collection_reset {
-                if previous.source_id == reset.source_id {
-                    reset.measurement_ids.extend(previous.measurement_ids.clone());
-                }
-            }
-            reset.measurement_ids.sort();
-            reset.measurement_ids.dedup();
-            state.collection_reset = Some(reset);
-        }
-        // Keep completed results: only collection ownership is reset, not measurement history.
-        self.create_reliable_event("collection_reset", None, None)
-    }
-
-    pub fn build_ws_event(&self, event_type: &str) -> WsEvent {
-        let state = self.inner.lock().expect("pairing state poisoned");
-        WsEvent {
-            r#type: event_type.to_string(),
-            collection_reset: state.collection_reset.clone(),
-            sequence: state.last_sequence,
-            paired: state.paired,
-            device_name: state.device_name.clone(),
-            last_seen_at: state.last_seen_at.clone(),
-            created_at: timestamp_string(),
-            measurement_id: state.measurement_id.clone(),
-            measuring_session_active: state.measuring_session_active,
-            is_bad_posture: state.is_bad_posture,
-            good_posture_registration_active: state.good_posture_registration_active,
         }
     }
 

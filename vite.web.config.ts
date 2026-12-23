@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { resolve, dirname } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
+import { clientChunks } from './vite.client-chunks';
 
 const adapters = ['src/features/work/platform', 'src/features/timelapse/platform', 'src/lib/shareNativeClipboard'];
 function webAdapters(): Plugin {
@@ -26,5 +27,8 @@ export default defineConfig({
   }],
   define: { 'import.meta.env.VITE_PLATFORM': JSON.stringify('web'), __APP_VERSION__:JSON.stringify(JSON.parse(readFileSync('package.json','utf8')).version) },
   server: { port: 5173, strictPort: true },
+  environments: {
+    client: { build: { rollupOptions: { output: { manualChunks: clientChunks } } } },
+  },
   build: { outDir: 'dist-web', rollupOptions: { input: resolve('web.html') } },
 });

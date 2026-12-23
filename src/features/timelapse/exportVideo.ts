@@ -11,8 +11,8 @@ export async function exportVideo(store: TimelapseStore, clip: Clip, settings: T
   const media = await store.media(clip.file);
   let cleanup: (() => void) | undefined;
   try {
-  const bunny = await import('mediabunny');
-  const input = new bunny.Input({ source: media.blob ? new bunny.BlobSource(media.blob) : new bunny.UrlSource(media.url), formats: bunny.ALL_FORMATS });
+  const bunny = await import('./recordingMedia');
+  const input = bunny.openRecording(media);
   cleanup = () => input.dispose();
   const track = await input.getPrimaryVideoTrack();
   if (!track) throw new Error('動画の映像が見つかりませんでした。');

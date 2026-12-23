@@ -78,8 +78,8 @@ export default function TimelapsePreview() {
   }
   async function inspectCodecs() {
     if (!store || !clip) return;
-    const media = await store.media(clip.file), bunny = await import('mediabunny');
-    const input = new bunny.Input({ source: media.blob ? new bunny.BlobSource(media.blob) : new bunny.UrlSource(media.url), formats: bunny.ALL_FORMATS });
+    const media = await store.media(clip.file), bunny = await import('./recordingMedia');
+    const input = bunny.openRecording(media);
     try {
       const track = await input.getPrimaryVideoTrack(), config = await track?.getDecoderConfig();
       const video = document.createElement('video');
@@ -91,12 +91,12 @@ export default function TimelapsePreview() {
     if (!store || !clip) return; setBusy(true); const rows: object[] = [];
     controller.current = new AbortController();
     try {
-      const bunny = await import('mediabunny');
+      const bunny = await import('./recordingMedia');
       for (const [includePet, includeScene] of [[false, false], [true, false], [false, true], [true, true]]) {
         setReport(`Exporting pet=${includePet}, scene=${includeScene}…`);
         const output = await exportVideo(store, clip, { ...settings, includePet, includeScene }, session.acquiredCharacterId, controller.current.signal, value => setReport(`Exporting pet=${includePet}, scene=${includeScene}: ${(value * 100).toFixed(0)}%`));
         const media = await store.media(output.name);
-        const input = new bunny.Input({ source: media.blob ? new bunny.BlobSource(media.blob) : new bunny.UrlSource(media.url), formats: bunny.ALL_FORMATS });
+        const input = bunny.openRecording(media);
         try {
           const track = await input.getPrimaryVideoTrack();
           const duration = await input.computeDuration();
