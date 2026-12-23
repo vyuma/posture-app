@@ -3,6 +3,7 @@ import { AuthPage } from '../src/features/accounts/AuthPage';
 import { NativeLogin } from "./NativeLogin";
 import { developerPreviewForPath } from "./developerPreview";
 import ReactDOM from "react-dom/client";
+import { t, useAppLanguage } from "../src/features/i18n";
 
 // Keep the reset and fonts available on every route.
 import "../src/styles/base.css";
@@ -10,8 +11,24 @@ import { DeveloperAccessProvider } from "../src/features/developer/DeveloperAcce
 import { DeveloperLoginPage } from "../src/features/developer/DeveloperLoginPage";
 import { LegalPageView } from "../src/features/legal/LegalContent";
 
-const App = React.lazy(() => import("../src/features/work/WorkApp"));
-const LandingPage = React.lazy(() => import("../src/features/landing/LandingPage").then(module => ({ default: module.LandingPage })));
+function RouteLoadError() {
+  useAppLanguage();
+  return (
+    <main className="developer-login-page auth-page">
+      <div className="developer-login-card developer-login-form">
+        <p role="alert">{t("接続できませんでした。ページを再読み込みしてください。")}</p>
+        <button type="button" onClick={() => window.location.reload()}>{t("再読み込み")}</button>
+      </div>
+    </main>
+  );
+}
+
+// Only handle initial route downloads. Never reload automatically during a measurement.
+const unavailable = () => ({ default: RouteLoadError });
+const App = React.lazy(() => import("../src/features/work/WorkApp").catch(unavailable));
+const LandingPage = React.lazy(() => import("../src/features/landing/LandingPage")
+  .then(module => ({ default: module.LandingPage }))
+  .catch(unavailable));
 
 const normalizedPath = window.location.pathname.replace(/\/+$/, "") || "/";
 const isDeveloperLogin = normalizedPath === "/dev/login";
