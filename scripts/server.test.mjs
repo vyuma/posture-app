@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { cleanup } from '../server/maintenance.ts';
 
 let mf,db,bucket,temp,options;
 const mail=[];let mailFailure=false;
@@ -35,6 +36,48 @@ before(async()=>{
   }
 });
 after(async()=>{await mf?.dispose();if(temp)await rm(temp,{recursive:true,force:true});});
+test('a backlog larger than one deletion batch cannot block later requests for 24 hours',async()=>{
+  const now=Date.now()-86400_000;
+  const env={DB:db,TELEMETRY:bucket};
+  await db.batch(Array.from({length:101},(_,i)=>db.prepare(
+    'INSERT INTO deletion_jobs(id,user_id,prefix,created_at,through_generation) VALUES(?,?,?,?,?)'
+  ).bind(`bulk-${i}`,`bulk-${i}`,`bulk-${i}/`,now-100+i,1)));
+  await bucket.put('bulk-100/1/last/0','old');
+  await bucket.put('bulk-100/2/new/0','new');
+  await cleanup(env,now);
+  await cleanup(env,now+15*60_000);
+  assert.equal(await bucket.head('bulk-100/1/last/0'),null);
+  assert.ok(await bucket.head('bulk-100/2/new/0'));
+
+  // Upload already in flight when its generation was erased.
+  await bucket.put('bulk-0/1/late/0','late');
+  await cleanup(env,now+30*60_000);
+  assert.equal(await bucket.head('bulk-0/1/late/0'),null);
+  await cleanup(env,now+86400_000);
+  await cleanup(env,now+86400_000);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM deletion_jobs WHERE id LIKE 'bulk-%'").first()).n,0);
+  await bucket.delete('bulk-100/2/new/0');
+});
+test('one failed deletion does not block its peers and is retried after the lease', async()=>{
+  const now=Date.now();
+  for(const id of ['retry-file','other-file']){
+    await db.prepare('INSERT INTO deletion_jobs(id,user_id,prefix,created_at,through_generation) VALUES(?,?,?,?,?)')
+      .bind(id,id,id+'/',now-86400_000,1).run();
+    await bucket.put(id+'/1/file','old');
+  }
+  const flaky={
+    list:options=>bucket.list(options),
+    delete:keys=>{
+      if(keys[0].startsWith('retry-file/'))throw new Error('temporary storage error');
+      return bucket.delete(keys);
+    },
+  };
+  await assert.rejects(cleanup({DB:db,TELEMETRY:flaky},now),/pending retry/);
+  assert.equal(await bucket.head('other-file/1/file'),null);
+  assert.ok(await bucket.head('retry-file/1/file'));
+  await cleanup({DB:db,TELEMETRY:bucket},now+15*60_000);
+  assert.equal(await bucket.head('retry-file/1/file'),null);
+});
 test('Google authorization uses the deployment callback, safe cookies and only basic scopes',async()=>{
   const response=await call('/api/auth/sign-in/social','POST',{provider:'google',callbackURL:origin+'/app',disableRedirect:true},null);
   const result=await ok(response);
@@ -95,6 +138,15 @@ test('Apple state survives the POST to GET round trip and expired state returns 
     assert.equal(target.searchParams.get('error'),expired?'oauth':'access_denied');
     assert.equal(get.headers.getSetCookie().some(value=>value.includes('session_token=')),false);
   }
+});
+test('native sign-in does not create a survey profile or request optional Google scopes',async()=>{
+  const profile=()=>db.prepare("SELECT analysis_id FROM analysis_profiles WHERE user_id='alice'").first();
+  assert.equal(await profile(),null);
+  const info=await ok(await call('/api/me?accountOnly=1'));
+  assert.equal(info.user.id,'alice');
+  assert.equal(info.googleProfileEnabled,false);
+  assert.equal(info.profile,undefined);
+  assert.equal(await profile(),null);
 });
 test('auth requires consent; A cannot upload with B cookie or forged owner',async()=>{
   assert.equal((await ok(await call('/api/me'))).user.id,'alice');

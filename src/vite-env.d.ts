@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_DISTRIBUTION_CHANNEL?: "mac-app-store" | "microsoft-store" | "direct";
+  readonly VITE_STORE_TESTER?: "true" | "false";
   /** `true` のとき本番ビルドでも DEBUG 系UIを表示 */
   readonly VITE_SHOW_DEBUG_UI?: string;
 }

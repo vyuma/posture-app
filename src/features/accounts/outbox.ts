@@ -1,3 +1,4 @@
+import { analysisEnabled } from './analysisAvailability';
 import type { WorkRepository } from '../work/repository';
 import type { Session } from '../work/model';
 import { isTauri } from '@tauri-apps/api/core';
@@ -5,7 +6,7 @@ import { accountRequest, AccountError } from './api';
 import { readAccounts, updateAccounts } from './localAccounts';
 import type { LocalAccounts, AnalysisTicket, AccountInfo, Provenance } from './types';
 import { openWorkRepository } from '../work/platform';
-import { CONSENT_VERSION } from './types';
+import { currentConsent } from './types';
 import { measurementUpload } from './telemetry';
 
 export function provenance(state:LocalAccounts):Provenance {
@@ -14,8 +15,8 @@ export function provenance(state:LocalAccounts):Provenance {
     appVersion:__APP_VERSION__,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,metadataBasis:'recorded'};
 }
 export function makeTicket(state:LocalAccounts,mode:'automatic'|'manual'):AnalysisTicket|undefined {
-  const profile=state.profiles[state.ownerId],consent=profile.consent;
-  if(state.ownerId==='guest'||profile.pendingStop||!consent?.active||consent.version!==CONSENT_VERSION) return;
+  const consent=currentConsent(state.profiles[state.ownerId]);
+  if(!analysisEnabled||state.ownerId==='guest'||!consent) return;
   return {ownerId:state.ownerId,...provenance(state),consent:structuredClone(consent),mode,status:'pending'};
 }
 
@@ -24,9 +25,8 @@ class UploadPaused extends Error {}
 async function postMeasurement<T>(ticket: AnalysisTicket, path: string, body: unknown): Promise<T> {
   // A record spans multiple requests. The owner or consent can change between them.
   const state = await readAccounts();
-  const profile = state.profiles[ticket.ownerId];
-  const consent = profile?.consent;
-  if (state.ownerId !== ticket.ownerId || profile?.pendingStop || !consent?.active ||
+  const consent = currentConsent(state.profiles[ticket.ownerId]);
+  if (state.ownerId !== ticket.ownerId || !consent ||
       consent.generation !== ticket.consent.generation || consent.version !== ticket.consent.version) {
     throw new UploadPaused();
   }
@@ -34,6 +34,7 @@ async function postMeasurement<T>(ticket: AnalysisTicket, path: string, body: un
 }
 
 export async function sendRecord(repo:WorkRepository,record:Session,ticket:AnalysisTicket) {
+  if(!analysisEnabled)return;
   const {summary,chunks}=measurementUpload(record,ticket);
   const init=await postMeasurement<{complete:boolean}>(ticket,'/api/measurements',summary);
   const base=`/api/measurements/${encodeURIComponent(record.id)}`;
@@ -48,8 +49,8 @@ export async function sendRecord(repo:WorkRepository,record:Session,ticket:Analy
 let running:Promise<void>|undefined;
 export function flushOutbox(repo:WorkRepository,ownerId:string) {
   return running??=(async()=>{
-    if(ownerId==='guest'||!navigator.onLine) return;
-    const state=await readAccounts();if(state.ownerId!==ownerId||!state.profiles[ownerId].consent?.active||state.profiles[ownerId].pendingStop) return;
+    if(!analysisEnabled||ownerId==='guest'||!navigator.onLine) return;
+    const state=await readAccounts();if(state.ownerId!==ownerId||!currentConsent(state.profiles[ownerId])) return;
     for(const space of state.profiles[ownerId].importSpaces??[]) {
       const source=await openWorkRepository(space,ownerId);
       for(const record of await source.list()) {
@@ -61,7 +62,7 @@ export function flushOutbox(repo:WorkRepository,ownerId:string) {
     for(const record of await repo.list()) {
       const ticket=record.analysis;
       if(!ticket||ticket.ownerId!==ownerId||ticket.status!=='pending'||!['completed','interrupted'].includes(record.status)) continue;
-      const current=await readAccounts();if(current.ownerId!==ownerId||!current.profiles[ownerId].consent?.active) break;
+      const current=await readAccounts();if(current.ownerId!==ownerId||!currentConsent(current.profiles[ownerId])) break;
       if(ticket.consent.generation!==info.consent.generation||ticket.consent.version!==info.consent.version) {
         await repo.setAnalysis(record.id,{...ticket,status:'blocked',error:'同意が変更されたため、再選択が必要です。'});continue;
       }

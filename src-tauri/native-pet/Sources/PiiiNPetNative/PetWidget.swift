@@ -11,6 +11,7 @@ struct PetSpeech: Decodable {
 struct PetState: Decodable {
     let sessionId: String
     let language: String?
+    var recording: Bool? = nil
     let remainingMs: Double, durationMs: Double
     let phase: String
     let paused: Bool, bad: Bool
@@ -129,6 +130,7 @@ public final class PetWidget: NSView {
     private let shadowView = FlippedView(), maskView = FlippedView(), shakeView = FlippedView()
     private let artwork = FlippedView(), speechView = SpeechView(), bar = BarView()
     private let timeButton = PetButton(), toggleButton = PetButton(), stopButton = PetButton()
+    private let recordingStatus = NSTextField(labelWithString: "")
     private var state: PetState?
     private var mouseDownPoint: NSPoint?
     private var timer: Timer?
@@ -153,6 +155,15 @@ public final class PetWidget: NSView {
         shadowView.shadow = characterShadow
         addSubview(shadowView); shadowView.addSubview(maskView); maskView.addSubview(shakeView); shakeView.addSubview(artwork); artwork.addSubview(rig)
         addSubview(speechView); addSubview(bar)
+        recordingStatus.setAccessibilityIdentifier("recording-status")
+        recordingStatus.isHidden = true
+        recordingStatus.alignment = .center
+        recordingStatus.font = .systemFont(ofSize: 13, weight: .semibold)
+        recordingStatus.textColor = .white
+        recordingStatus.wantsLayer = true
+        recordingStatus.layer?.backgroundColor = NSColor(srgbRed: 0.68, green: 0.14, blue: 0.20, alpha: 1).cgColor
+        recordingStatus.layer?.cornerRadius = 10
+        addSubview(recordingStatus)
         bar.wantsLayer = true; bar.layer?.shadowColor = NSColor.black.cgColor
         bar.layer?.shadowOpacity = 0.25; bar.layer?.shadowOffset = CGSize(width:4,height:6); bar.layer?.shadowRadius = 2
         for button in [timeButton,toggleButton,stopButton] { button.isBordered = false; button.title = ""; button.target = self; button.setButtonType(.momentaryChange); addSubview(button) }
@@ -175,6 +186,12 @@ public final class PetWidget: NSView {
         let changed = next?.pose != state?.pose
         if fresh || next == nil { mouseDownPoint = nil }
         state = next
+        recordingStatus.isHidden = next?.recording != true || next?.paused != false || next?.phase != "focus"
+        if !recordingStatus.isHidden {
+            let label = next?.language == "ko" ? "녹화 중" : next?.language == "en" ? "Recording" : "録画中"
+            recordingStatus.stringValue = label
+            recordingStatus.setAccessibilityLabel(label)
+        }
         guard let next else { timer?.invalidate(); timer = nil; rig.animationView.pause(); isHidden = true; speechView.reset(); geometry = nil; return }
         isHidden = false
         if fresh { speechView.reset(); geometry = nil }
@@ -249,6 +266,7 @@ public final class PetWidget: NSView {
         speechView.origin = CGPoint(x:padX-g[9], y:padY-g[10]); speechView.geometry = g
         speechView.tick(now: now, reduced: reduced)
         bar.frame = NSRect(origin: origin,size: CGSize(width:178,height:65))
+        recordingStatus.frame = NSRect(x: bounds.midX - 48, y: bar.frame.maxY + 5, width: 96, height: 20)
         timeButton.frame = NSRect(x: origin.x+(state.pose == "rest" ? 18 : 21),y: origin.y+10,width: state.pose == "rest" ? 85 : 82,height:33)
         toggleButton.frame = NSRect(x:origin.x+103,y:origin.y+11,width:30,height:30)
         stopButton.frame = NSRect(x:origin.x+133,y:origin.y+11,width:30,height:30)

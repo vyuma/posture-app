@@ -1,0 +1,11 @@
+/* Desktop WKWebView has no collapsing browser toolbar. Before Safari 15.4
+   an unsupported dvh inside a custom property invalidates every derived size. */
+@supports not (height: 100dvh) {
+  :root { --home-nav-height: clamp(60px, 7.7vh, 76px); }
+  .work-app, .acquisition-intro { height: 100vh; }
+  .work-flow, .work-app .work-screen, .work-app .timelapse-screen { min-height: 100vh; }
+  .acquisition-intro { --intro-u: min(100vw / 1512, 100vh / 982); }
+  @media (min-width: 700px) and (min-aspect-ratio: 1/1) {
+    .work-app { --scene-px: min(calc(100vw / 1512), calc(100vh / 982)); }
+  }
+}

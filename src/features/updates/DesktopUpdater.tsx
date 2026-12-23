@@ -1,5 +1,6 @@
 import { t, useAppLanguage } from "../i18n";
 import { isTauri } from '@tauri-apps/api/core';
+import { showModal } from '../../lib/modal';
 import { listen } from '@tauri-apps/api/event';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
@@ -51,8 +52,7 @@ function DirectDesktopUpdater({ canInstall }: { canInstall: boolean }) {
   // A background update must never interrupt registration or measurement.
   useEffect(() => {
     const element = dialog.current;
-    if (visible && canInstall) element?.showModal();
-    else element?.close();
+    if (element && visible && canInstall) return showModal(element);
   }, [visible, canInstall]);
 
   const install = async () => {

@@ -1,5 +1,25 @@
 # Mac App Store 配布準備
 
+## 一般公開版とテスター版の区別
+
+一般公開版ではログインは任意。測定・コレクション・タイムラプスは端末内で利用できる。測定の自動・手動送信、分析への新規参加、分析用アンケート・言語送信は無効。過去の同意や送信待ちが残っていても送信しない。ログアウト、既存の同意の撤回、アカウント削除は維持する。アカウントの識別情報は通信するため App Privacy の回答を確認する。
+
+| 用途 | フロントエンド | Cargo feature（既定 feature は無効） | Tauri 設定 |
+| --- | --- | --- | --- |
+| 一般公開・審査候補 | `bun run build:store` | `mac-app-store` | `tauri.appstore.conf.json` |
+| テスター専用 | `bun run build:store:tester` | `mac-store-tester` | `tauri.appstore.conf.json` の後に `tauri.tester.conf.json` を指定 |
+
+テスター版は任意の分析機能を試す専用バイナリ。同意を断ってもログイン中の端末内記録を引き続き利用できる。TestFlight にアップロードしただけでは機能は切り替わらない。テスター専用ビルドは一般公開に転用しない。審査候補には一般公開設定の別ビルドを使用し、同じバイナリで事前確認する。既存のリリースワークフローは一般公開用のみ。
+
+署名やアップロードを行わないローカル検証例
+
+```sh
+bun run tauri build --debug --no-sign --bundles app --features mac-app-store --config src-tauri/tauri.appstore.conf.json -- --no-default-features
+bun run tauri build --debug --no-sign --bundles app --features mac-store-tester --config src-tauri/tauri.appstore.conf.json --config src-tauri/tauri.tester.conf.json -- --no-default-features
+```
+
+テスターの同意は製品の分析に対するもの。人を対象とする健康研究を行う場合は、[Apple 5.1.3](https://developer.apple.com/app-store/review/guidelines/#health-and-health-research) に従い、事前の独立倫理審査、対象範囲の確認、研究固有の説明と同意を別途行う。テスト配布や既存の分析同意で研究への参加を代替しない。
+
 ### 2026-11-27 多言語・姿勢フィードバックの更新（1.0.0 / build 7）
 
 - 日本語・韓国語・英語、部位別フィードバック、判定難易度・デュアルモニター設定、Figmaに合わせた測定準備・登録・再開・結果カード、最長1分のタイムラプスを含む。既存のアプリ識別子とStore署名経路を維持する。

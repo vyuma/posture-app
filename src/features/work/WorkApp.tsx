@@ -220,7 +220,8 @@ function WorkAppContent() {
     else if (name === 'finish') setDialog('finish');
   }, [changePlayback]);
   useEffect(() => { let dispose: (() => void) | undefined; let cancelled = false; void subscribeWidgetActions((id, name) => { if (live.current?.id === id && stageRef.current === 'active') action(name); }).then(stop => { if (cancelled) stop(); else dispose = stop; }).catch(report); return () => { cancelled = true; dispose?.(); }; }, [action, report]);
-  useEffect(() => { void publishWidget(widget).catch(report); }, [widget, report, language]);
+  const recordingNow = recording && screen === 'active' && session?.status === 'running' && session.phase === 'focus';
+  useEffect(() => { void publishWidget(widget, recordingNow).catch(report); }, [widget, recordingNow, report, language]);
   useEffect(() => () => { void publishWidget(null); }, []);
   function changeVideoSettings(value: VideoSettings) { setVideoSettings(value); try { saveTimelapseSettings(value); } catch { setNotice("設定を保存できませんでした。この画面を閉じるまでは適用されます。"); } }
 

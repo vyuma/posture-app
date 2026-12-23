@@ -10,7 +10,7 @@ import type { SpeechEvent } from '../posture/feedbackSpeech';
 import { useWidgetDrag } from './useWidgetDrag';
 import { widgetBounds } from './widgetPosition';
 import { speechGeometry } from './widgetPresentation';
-export type WidgetState = { sessionId: string; remainingMs: number; durationMs: number; phase: 'focus' | 'rest'; paused: boolean; bad: boolean; badSince: number | null; cycle: number; cycles: number; feedbackVersion?: 1; speech?: SpeechEvent | null };
+export type WidgetState = { recording?: boolean; sessionId: string; remainingMs: number; durationMs: number; phase: 'focus' | 'rest'; paused: boolean; bad: boolean; badSince: number | null; cycle: number; cycles: number; feedbackVersion?: 1; speech?: SpeechEvent | null };
 export type WidgetAction = 'pause' | 'resume' | 'finish' | 'open';
 export function Widget({ state, onAction, native = false, onDrag }: { state: WidgetState; onAction: (action: WidgetAction) => void; native?: boolean; onDrag?: () => void }) {
   useAppLanguage();
@@ -40,6 +40,8 @@ export function Widget({ state, onAction, native = false, onDrag }: { state: Wid
       <div className="work-widget-character-shadow"><div className="work-widget-mask"><div className="work-widget-shake"><WidgetPetRig pose={pose} /></div></div></div>
       {state.feedbackVersion === 1 ? <WidgetSpeech onDisplayText={setDisplayedText} geometry={geometry} bad={pose === 'bad'} event={state.speech ?? null} reduced={motion.reduced} /> : <div className="work-widget-speech"><span key={message}>{message}</span></div>}
     </div>
+    {native && state.recording && state.phase === 'focus' && !state.paused &&
+      <span className="work-widget-recording" role="status">{t("録画中")}</span>}
     <div className="work-widget-bar" onClick={event => { if (!(event.target as Element).closest('button')) onAction('open'); }}>
       <button className={`work-widget-time${time.length > 5 ? ' is-long' : ''}`} onClick={() => onAction('open')} aria-label={t("{0}、残り{1}、{2} / {3} サイクル。メイン画面を開く", { 0: state.paused ? t("一時停止中") : state.phase === 'rest' ? t("休憩中") : t("集中中"), 1: time, 2: state.cycle, 3: state.cycles })}><WidgetTimerText time={time} /></button>
       <button className="work-widget-toggle" aria-label={state.paused ? t("再開") : t("一時停止")} onClick={() => onAction(state.paused ? 'resume' : 'pause')}><img src={`/figma/measure-${state.paused ? 'play' : 'pause'}.svg`} alt="" draggable={false} /></button>

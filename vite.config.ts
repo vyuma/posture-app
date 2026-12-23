@@ -64,6 +64,7 @@ export default defineConfig(async () => ({
     },
   },
   build: {
+    target: ['es2020', 'safari15'],
     rollupOptions: {
       output: { manualChunks: clientChunks },
       input: {

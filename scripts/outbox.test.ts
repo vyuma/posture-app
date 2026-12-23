@@ -63,6 +63,26 @@ test('a crash during a selected guest import is repaired before sending',async()
   const guest=new WorkRepository(await openBrowserDriver('source-guest'),false,'guest');expect(await guest.session(selected.id)).toBeNull();
 });
 
+test('stale consent never queues or flushes measurements, even if the server still lists it as active',async()=>{
+  const owner='stale-consent';
+  const state=await updateAccounts(s=>{
+    s.ownerId=owner;
+    s.profiles[owner]={space:'old-version',consent:{...consent}};
+  });
+  const repo=new WorkRepository(await openBrowserDriver('old-version'),false,owner);
+  await repo.initialize();
+  const saved=record('stale');
+  saved.analysis=makeTicket(state,'automatic');
+  await repo.checkpoint(saved);
+  const stale=await updateAccounts(s=>{s.profiles[owner].consent!.version='old';});
+  expect(makeTicket(stale,'automatic')).toBeUndefined();
+  expect(makeTicket(stale,'manual')).toBeUndefined();
+  const start=requests.length;
+  await flushOutbox(repo,owner);
+  expect(requests.slice(start)).toEqual([]);
+  expect((await repo.session(saved.id))?.analysis?.status).toBe('pending');
+});
+
 for (const [change, after] of [
   ['withdrawal', 'summary'],
   ['logout', 'first chunk'],

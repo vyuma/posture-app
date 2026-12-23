@@ -7,7 +7,7 @@ export function NativeLogin() {
   useAppLanguage();
   const [info,setInfo]=useState<AccountInfo|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[done,setDone]=useState(false);
   const id=new URLSearchParams(location.search).get('handoff');
-  useEffect(()=>{void accountRequest<AccountInfo>('/api/me').then(setInfo).catch(e=>setMessage(e.message));},[]);
+  useEffect(()=>{void accountRequest<AccountInfo>('/api/me?accountOnly=1').then(setInfo).catch(e=>setMessage(e.message));},[]);
   async function approve() {
     setBusy(true);setMessage('');try{await accountRequest('/api/native/approve','POST',{id},info?.user?.id);setDone(true);}catch(e){setMessage(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   }

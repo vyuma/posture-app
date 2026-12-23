@@ -1,5 +1,5 @@
-export { CONSENT_VERSION } from '../../../shared/account';
-import type { AnalysisProfile } from '../../../shared/account';
+import { CONSENT_VERSION, type AnalysisProfile } from '../../../shared/account';
+export { CONSENT_VERSION };
 export type Consent = { version: string; generation: number; grantedAt: string; active: boolean };
 export type AnalysisTicket = {
   ownerId: string; installationId: string; platform: 'web' | 'macos' | 'windows';
@@ -10,6 +10,10 @@ export type AnalysisTicket = {
 };
 export type Provenance = Pick<AnalysisTicket,'installationId'|'platform'|'channel'|'appVersion'|'timeZone'|'metadataBasis'>;
 export type LocalProfile = { space: string; name?: string; consent?: Consent; lastSentAt?: string; importSpaces?: string[]; pendingStop?: boolean };
+export function currentConsent(profile: LocalProfile | undefined): Consent | undefined {
+  const consent = profile?.consent;
+  return !profile?.pendingStop && consent?.active && consent.version === CONSENT_VERSION ? consent : undefined;
+}
 export type LocalAccounts = { revision: number; installationId: string; ownerId: string; profiles: Record<string, LocalProfile> };
 export function initialAccounts(): LocalAccounts {
   return { revision: 0, installationId: crypto.randomUUID(), ownerId: 'guest', profiles: { guest: { space: 'legacy' } } };

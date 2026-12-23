@@ -32,7 +32,7 @@ pub fn work_widget_get(state: State<'_, WorkWidgetState>) -> Result<Option<Value
 }
 
 #[tauri::command]
-pub fn work_widget_update(app: AppHandle, window: WebviewWindow, state: State<'_, WorkWidgetState>, value: Option<Value>) -> Result<(), String> {
+pub fn work_widget_update(app: AppHandle, window: WebviewWindow, state: State<'_, WorkWidgetState>, value: Option<Value>, recording: Option<bool>) -> Result<(), String> {
     if window.label() != "main" { return Err("only main owns the measurement".into()); }
     let mut stored = state.0.lock().map_err(|e| e.to_string())?;
     let was_visible = stored.is_some();
@@ -42,6 +42,14 @@ pub fn work_widget_update(app: AppHandle, window: WebviewWindow, state: State<'_
     let width_changed = width != speech_window_width(stored.as_ref());
     *stored = value.clone();
     drop(stored); // AppKit layout can synchronously issue a native callback.
+    // When the user hides the pet, keep the recording indication on the Dock.
+    #[cfg(target_os = "macos")]
+    if value.is_none() || !was_visible {
+        let badge = (value.is_none() && recording == Some(true)).then(|| "REC".to_owned());
+        let _ = window.set_badge_label(badge);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = recording;
     if was_visible != value.is_some() || (bad && (!was_bad || width_changed)) {
         crate::overlay::window::set_work_widget(&app, value.is_some(), bad, width)?;
     }
