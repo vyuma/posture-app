@@ -1,6 +1,8 @@
 name: Preview cleanup
 on:
-  pull_request:
+  # pull_request does not run when the closed branch has conflicts. This job only runs
+  # code from the default branch, never from the pull request.
+  pull_request_target:
     types: [closed]
   workflow_dispatch:
     inputs:

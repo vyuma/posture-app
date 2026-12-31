@@ -2,22 +2,5 @@
 https://:worker.:account.workers.dev/*
   X-Robots-Tag: noindex
 
-# These rules also apply to 404 responses, so never use a long immutable lifetime:
-# a file missed during a rollout must become available again.
-/assets/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/fonts/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/lp/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/animations/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/characters/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/figma/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+# Keep Cloudflare's default revalidation for files. Header rules also match 404 responses,
+# so a longer lifetime would let browsers remember a file missed during a rollout.
