@@ -1,10 +1,61 @@
+#[cfg(target_os = "macos")]
+use tauri::{
+    menu::{MenuItem, MenuItemKind, WINDOW_SUBMENU_ID},
+    App, AppHandle, Manager, WebviewWindowBuilder,
+};
 use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 const DEFAULT_WIDTH: f64 = 1200.0;
 const DEFAULT_HEIGHT: f64 = 780.0;
 const DISPLAY_MARGIN: f64 = 16.0;
 
-pub fn fit_initial_window(window: &WebviewWindow) -> tauri::Result<()> {
+#[cfg(target_os = "macos")]
+pub fn install_reopen_menu(app: &App) -> Result<(), Box<dyn std::error::Error>> {
+    const SHOW_MAIN: &str = "show-main-window";
+    let Some(MenuItemKind::Submenu(menu)) = app.menu().and_then(|menu| menu.get(WINDOW_SUBMENU_ID))
+    else {
+        return Err("missing native Window menu".into());
+    };
+    menu.prepend(&MenuItem::with_id(
+        app,
+        SHOW_MAIN,
+        "Show PiiiN",
+        true,
+        None::<&str>,
+    )?)?;
+    app.on_menu_event(|app, event| {
+        if event.id().as_ref() == SHOW_MAIN {
+            if let Err(error) = reopen(app) {
+                eprintln!("failed to reopen main window: {error}");
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn reopen(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    if app.get_webview_window("main").is_none() {
+        let config = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|window| window.label == "main")
+            .ok_or(tauri::Error::WindowNotFound)?;
+        let window = WebviewWindowBuilder::from_config(app, config)?.build()?;
+        fit_initial_window(&window);
+    }
+    Ok(crate::overlay::window::open_main_window(app)?)
+}
+
+pub fn fit_initial_window(window: &WebviewWindow) {
+    if let Err(error) = fit_to_display(window) {
+        eprintln!("failed to fit main window to display: {error}");
+    }
+}
+
+fn fit_to_display(window: &WebviewWindow) -> tauri::Result<()> {
     let monitor = match window.current_monitor()? {
         Some(monitor) => Some(monitor),
         None => window.primary_monitor()?,

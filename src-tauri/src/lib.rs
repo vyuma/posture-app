@@ -33,11 +33,11 @@ pub fn run() {
         .setup(|app| {
             #[cfg(all(target_os = "macos", feature = "direct-distribution"))]
             updates::setup(app)?;
+            #[cfg(target_os = "macos")]
+            main_window::install_reopen_menu(app)?;
             #[cfg(desktop)]
             if let Some(window) = app.get_webview_window("main") {
-                if let Err(error) = main_window::fit_initial_window(&window) {
-                    eprintln!("failed to fit main window to display: {error}");
-                }
+                main_window::fit_initial_window(&window);
                 // Show only after fitting, so small displays do not flash an oversized window.
                 window.show()?;
             }
