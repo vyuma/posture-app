@@ -7,7 +7,8 @@ export default defineConfig(({mode,isPreview})=>{
   const secret=(enabled:boolean)=>enabled?bindings.secret():bindings.text('');
   return { worker: {
     name, entrypoint:'./server/worker.ts',compatibilityDate:'2026-11-08',compatibilityFlags:['nodejs_compat'],
-    assets:{notFoundHandling:'single-page-application',runWorkerFirst:['/api/*']},
+    // web/pages.ts lists every HTML address; anything else is a real 404.
+    assets:{notFoundHandling:'404-page',runWorkerFirst:['/api/*']},
     // Keep the Vercel CNAME during migration; an HTTPS route intercepts traffic
     // once its DNS record is proxied. Removing the route restores the old origin.
     workersDev:true,previewUrls:false,

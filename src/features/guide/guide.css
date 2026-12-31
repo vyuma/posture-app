@@ -1,0 +1,29 @@
+.piiin-guide-document { height: auto; min-height: 100%; overflow: auto; }
+.piiin-guide { min-height: 100dvh; background: #f3f8fa; color: #243744; font-family: -apple-system, BlinkMacSystemFont, "Noto Sans JP", sans-serif; padding: 24px clamp(16px, 5.3vw, 80px) 48px; }
+.piiin-guide-header, .piiin-guide > footer { max-width: 880px; margin: 0 auto; }
+.piiin-guide-header { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding-block: 12px 28px; }
+.piiin-guide-header a:first-child { font-size: 32px; font-weight: 800; letter-spacing: .02em; text-decoration: none; color: #087fa8; }
+.piiin-guide > main { background: #fff; max-width: 880px; margin: auto; border-radius: 24px; padding: clamp(24px, 5vw, 64px); box-sizing: border-box; }
+.piiin-guide article { max-width: 68ch; margin-inline: auto; text-align: left; font-size: 16px; line-height: 1.9; overflow-wrap: anywhere; }
+.piiin-guide h1 { font-size: clamp(25px, 3.2vw, 34px); line-height: 1.5; margin: 0 0 12px; font-weight: 700; color: #087fa8; text-wrap: balance; word-break: auto-phrase; }
+.piiin-guide h2 { font-size: 21px; line-height: 1.5; margin: 44px 0 12px; font-weight: 700; }
+.piiin-guide h3 { font-size: 17px; line-height: 1.6; margin: 24px 0 4px; font-weight: 700; }
+.piiin-guide p { margin: 12px 0; }
+.piiin-guide .piiin-guide-date { font-size: 14px; color: #526873; margin-bottom: 24px; }
+.piiin-guide ul, .piiin-guide ol { margin: 12px 0; padding-left: 1.6em; }
+.piiin-guide ul { list-style: disc; }
+.piiin-guide ol { list-style: decimal; }
+.piiin-guide li + li { margin-top: 8px; }
+.piiin-guide a { color: #076b91; text-underline-offset: 4px; }
+.piiin-guide a:hover { color: #04455f; }
+.piiin-guide a:focus-visible { outline: 3px solid #087fa8; outline-offset: 4px; border-radius: 2px; }
+.piiin-guide-cta { margin: 44px 0 0; padding: 24px; border-radius: 16px; background: #e6f4f9; text-align: center; }
+.piiin-guide-cta p { margin: 0 0 16px; font-weight: 700; }
+.piiin-guide-cta div { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px 24px; }
+.piiin-guide-cta a:first-child { background: #076b91; color: #fff; text-decoration: none; font-weight: 700; border-radius: 999px; padding: 10px 28px; }
+.piiin-guide-cta a:first-child:hover { background: #04455f; color: #fff; }
+.piiin-guide-sources { font-size: 14px; }
+.piiin-guide-sources h2 { font-size: 17px; }
+.piiin-guide > footer { padding-top: 28px; }
+.piiin-guide > footer nav { display: flex; flex-wrap: wrap; gap: 12px 24px; font-size: 14px; }
+@media (max-width: 480px) { .piiin-guide > main { border-radius: 20px; } }

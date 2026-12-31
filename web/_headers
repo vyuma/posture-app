@@ -1,0 +1,6 @@
+# Staging, previews and the production Worker's own address duplicate www.piiin.app.
+https://:worker.:account.workers.dev/*
+  X-Robots-Tag: noindex
+
+# Keep Cloudflare's default revalidation for files. Header rules also match 404 responses,
+# so a longer lifetime would let browsers remember a file missed during a rollout.

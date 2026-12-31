@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { resolve, dirname } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
+import { webPages } from './vite.web-pages';
 import { clientChunks } from './vite.client-chunks';
 
 const adapters = ['src/features/work/platform', 'src/features/timelapse/platform', 'src/lib/shareNativeClipboard'];
@@ -19,10 +20,8 @@ export default defineConfig({
     name: 'sound-options',
     resolveId: id => id === 'virtual:sound-options' ? '\0sound-options' : undefined,
     load: id => id === '\0sound-options' ? `export const SOUND_OPTIONS=${JSON.stringify(readdirSync('public/sounds').filter(n => /\.(mp3|wav)$/i.test(n)).sort().map(n => `/sounds/${n}`))}` : undefined,
-  }, {
-    name: 'web-index', enforce: 'post', generateBundle(_, bundle) {
-      const page = bundle['web.html']; if (page) { page.fileName = 'index.html'; bundle['index.html'] = page; delete bundle['web.html']; }
-    },
+  }, webPages(), {
+    name: 'web-dev-routes',
     configureServer(server) { server.middlewares.use((req, _res, next) => { if (req.url && !req.url.startsWith('/api/') && !req.url.includes('.') && !req.url.startsWith('/@')) req.url = '/web.html'; next(); }); },
   }],
   define: { 'import.meta.env.VITE_PLATFORM': JSON.stringify('web'), __APP_VERSION__:JSON.stringify(JSON.parse(readFileSync('package.json','utf8')).version) },

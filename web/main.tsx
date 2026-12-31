@@ -3,12 +3,13 @@ import { AuthPage } from '../src/features/accounts/AuthPage';
 import { NativeLogin } from "./NativeLogin";
 import { developerPreviewForPath } from "./developerPreview";
 import ReactDOM from "react-dom/client";
-import { t, useAppLanguage } from "../src/features/i18n";
+import { getAppLanguage, t, useAppLanguage } from "../src/features/i18n";
 
 // Keep the reset and fonts available on every route.
 import "../src/styles/base.css";
 import { DeveloperAccessProvider } from "../src/features/developer/DeveloperAccessContext";
 import { DeveloperLoginPage } from "../src/features/developer/DeveloperLoginPage";
+import { GUIDES } from "../src/features/guide/guides";
 import { LegalPageView } from "../src/features/legal/LegalContent";
 
 function RouteLoadError() {
@@ -30,7 +31,12 @@ const LandingPage = React.lazy(() => import("../src/features/landing/LandingPage
   .then(module => ({ default: module.LandingPage }))
   .catch(unavailable));
 
+const GuidePage = React.lazy(() => import("../src/features/guide/GuidePage")
+  .then(module => ({ default: module.GuidePage }))
+  .catch(unavailable));
+
 const normalizedPath = window.location.pathname.replace(/\/+$/, "") || "/";
+const guide = GUIDES.find(item => item.path === normalizedPath);
 const isDeveloperLogin = normalizedPath === "/dev/login";
 const developerPreview = developerPreviewForPath(normalizedPath);
 
@@ -42,6 +48,8 @@ function RootRoute() {
   if (normalizedPath === "/account/native") return <NativeLogin />;
 
   if (normalizedPath === '/privacy' || normalizedPath === '/support') return <LegalPageView page={normalizedPath === '/privacy' ? 'privacy' : 'support'} />;
+
+  if (guide) return <GuidePage guide={guide} />;
 
   if (WorkPreview && normalizedPath === "/dev/work") return <WorkPreview />;
   if (TimelapsePreview && normalizedPath === "/dev/timelapse") return <TimelapsePreview />;
@@ -59,10 +67,14 @@ function RootRoute() {
   return <App />;
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+const container = document.getElementById("root") as HTMLElement;
+const page = (
   <React.StrictMode>
     <DeveloperAccessProvider>
       <React.Suspense fallback={null}><RootRoute /></React.Suspense>
     </DeveloperAccessProvider>
-  </React.StrictMode>,
+  </React.StrictMode>
 );
+// Public pages are prerendered in Japanese (web/prerender.tsx). Other languages render from scratch.
+if (container.hasChildNodes() && getAppLanguage() === "ja") ReactDOM.hydrateRoot(container, page);
+else ReactDOM.createRoot(container).render(page);

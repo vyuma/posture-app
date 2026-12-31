@@ -45,7 +45,7 @@ function BrandMark({ light = false }: { light?: boolean }) {
   useAppLanguage();
   return (
     <span className={`lp-brand-mark${light ? " lp-brand-mark--light" : ""}`}>
-      <img src={`/lp/lp6/logo-${light ? "white" : "gray"}.png`} alt="PiiiN" draggable={false} />
+      <img src={`/lp/lp6/logo-${light ? "white" : "gray"}.webp`} alt="PiiiN" draggable={false} />
     </span>
   );
 }
@@ -157,7 +157,8 @@ function Hero({ onDownload }: { onDownload: () => void }) {
           <h1 className="lp-hero-title">
             <img
               className="lp-hero-logo"
-              src="/lp/lp6/logo-white.png"
+              fetchPriority="high"
+              src="/lp/lp6/logo-white.webp"
               alt={t("姿勢改善にワクワクを PiiiN（ピーン）")}
               draggable={false}
             />
@@ -192,7 +193,7 @@ function ConceptStory() {
               <p className={`lp6-concern lp6-concern--${index + 1}`} key={quote}>{t(quote)}</p>
             ))}
             <div className="lp6-thought-dots" aria-hidden>{Array.from({ length: 6 }, (_, i) => <i key={i} />)}</div>
-            <img className="lp6-worried-people" src="/lp/lp6/worried-people.png" alt={t("姿勢に悩むデスクワーカー")} />
+            <img className="lp6-worried-people" loading="lazy" src="/lp/lp6/worried-people.webp" alt={t("姿勢に悩むデスクワーカー")} />
           </div>
         </div>
         <div className="lp6-concept-copy">
@@ -217,7 +218,7 @@ function MechanismCard({ step }: { step: (typeof MECHANISM_STEPS)[number] }) {
   return (
     <article className={`lp6-mechanism lp6-mechanism--${step.id}`}>
       <h3>{t(step.title)}</h3>
-      {step.posture && <img className="lp6-posture-person" src={`/lp/posture-${step.posture}.png`} alt="" />}
+      {step.posture && <img className="lp6-posture-person" loading="lazy" src={`/lp/posture-${step.posture}.webp`} alt="" />}
       {step.id === "straight" ? <GrowingPet speech={step.speech} /> : <img className="lp-example-pet-art" src={`/lp/new/posture-${step.id === "bad" ? "warning" : "normal"}-current.jpg`} alt={t(step.speech)} loading="lazy" draggable={false} />}
       <strong>{t(step.caption)}</strong>
       {step.id !== "normal" && <div className="lp6-mechanism-arrows" aria-hidden><img src="/lp/lp6/mechanism-arrow.svg" alt="" /><img src="/lp/lp6/mechanism-arrow.svg" alt="" /></div>}
@@ -260,6 +261,7 @@ function CollectionRail() {
                       className={i === 0 || i === 7 ? "is-new-character" : undefined}
                       src={card.src}
                       alt=""
+                      fetchPriority="low"
                       draggable={false}
                     />
                   </div>
@@ -300,7 +302,7 @@ function AboutSection() {
         <div className="lp6-secret-intro">
           <p className="lp6-secret-label">{t("続けたくなるヒミツ")}</p>
           <div className="lp6-seven-anago" aria-hidden>
-            {["shin", "oto", "kuro", "shima", "kuma", "moja", "hat"].map(name => <img key={name} src={name === "kuma" ? "/lp/lp6/kuma.png" : `/lp/bed-${name}.png`} alt="" draggable={false} />)}
+            {["shin", "oto", "kuro", "shima", "kuma", "moja", "hat"].map(name => <img key={name} loading="lazy" src={name === "kuma" ? "/lp/lp6/kuma.webp" : `/lp/bed-${name}.webp`} alt="" draggable={false} />)}
           </div>
           <p className="lp6-secret-eyebrow">{t("姿勢改善を見守ってくれるキャラクター")}</p>
           <h2>{t("ピンアナゴ")}</h2>
@@ -359,7 +361,7 @@ function HowToSection() {
                 </div>
               </header>
               <div className={`lp-how-devices lp-how-devices--${step.number}`} role="img" aria-label={t("{0}の画面例", { 0: t(step.title) })}>
-                <img className="lp-how-laptop-shell" src="/lp/new/how-laptop.png" alt="" loading="lazy" draggable={false} />
+                <img className="lp-how-laptop-shell" src="/lp/new/how-laptop.webp" alt="" loading="lazy" draggable={false} />
                 <img className="lp-how-current-screen" src={`/lp/new/how-${step.number}-current.jpg`} alt="" loading="lazy" draggable={false} />
               </div>
             </article>

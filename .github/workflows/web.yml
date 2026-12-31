@@ -44,8 +44,9 @@ jobs:
           done
           bun test scripts/timelapse-motion.test.tsx
       - run: node --test scripts/download-mac.test.mjs
-      - run: node --test scripts/cloudflare-preflight.test.mjs
+      - run: node --test scripts/cloudflare-preflight.test.mjs scripts/check-web-deployment.test.mjs scripts/delete-preview.test.mjs
       - run: bun run build:web
+      - run: node --test scripts/web-pages.test.mjs
       - run: node scripts/check-client-chunks.mjs .cloudflare/output/v0/workers/default/assets/assets
       - run: node node_modules/cf/bin/cf deploy --prebuilt --mode production --dry-run
   preview:

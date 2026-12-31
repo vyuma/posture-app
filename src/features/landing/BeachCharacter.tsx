@@ -100,7 +100,7 @@ export function BeachCharacter({ image, name, flip, style }: Props) {
         settle();
       }}
     >
-      <img src={`/lp/bed-${image}.png`} alt="" draggable={false} style={{ transform: flip ? "scaleX(-1)" : undefined }} />
+      <img src={`/lp/bed-${image}.webp`} alt="" draggable={false} style={{ transform: flip ? "scaleX(-1)" : undefined }} />
     </button>
   );
 }
