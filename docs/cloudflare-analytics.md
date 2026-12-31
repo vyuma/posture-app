@@ -186,3 +186,16 @@ Resendのpiiin.appドメインはTokyoで認証済み。DKIM TXTと発信用CNAM
 preflightは本番DB参照を必須にし、本番へプレビューDBを指定した場合と既存ログインのフラグが未設定の場合を拒否する。メールフラグも検査し、PR previewへの資格情報付与を禁止する。回帰7件成功（追加した不正設定3ケースは修正前に失敗することを確認）。ウィジェット操作・獲得演出の1回再生・ロゴ画面の言語選択もCIの独立プロセスのテスト一覧へ追加した。
 
 この設定訂正では自動配布フラグはfalseのまま。Workerへの配置、DBマイグレーション、実データの変更は行っていない。GitHub tokenの実デプロイ権限は、配布再開時のstagingで確認する必要がある。
+
+## 公開ページと検索
+
+`web/pages.ts`が、HTMLを返すすべてのアドレスと、そのtitle・description・検索対象かどうかの一覧である。ここにないアドレスは本番で404になるため、画面を追加するときは`web/main.tsx`と両方に登録する。`vite.web-pages.ts`がビルド時に次を作る。
+
+- 公開ページ（LP・`/guide/*`・`/privacy`・`/support`）の本文入りHTML、canonical、OGP、構造化データ。ブラウザーでは同じReact画面を引き継ぐ。
+- アプリ・ログイン・開発者画面の`noindex`付きの空シェル、`404.html`、`robots.txt`、`sitemap.xml`、`llms.txt`、`_headers`。
+
+`*.workers.dev`は本番と重複するため、`web/_headers`で`noindex`を返す。ガイドの本文は`src/features/guide/guides.ts`で編集し、変更時は`updated`も更新する。医学的な改善・治療・矯正の効果をうたわず、`/support`の説明と揃える。
+
+日本語フォントは`third-party/fonts/`の原本から`scripts/build-fonts.py`で作る。製品内の文字を1ファイルにまとめ、それ以外は必要なときだけ読み込む。新しい漢字を使って`scripts/web-pages.test.mjs`が失敗したら作り直す。
+
+PRを閉じると`preview-cleanup.yml`がそのPRのWorkerとR2バケットを削除する。過去のPRは同じworkflowを番号指定で手動実行する。

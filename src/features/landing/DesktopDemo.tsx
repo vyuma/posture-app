@@ -37,13 +37,13 @@ export function DesktopDemo({ className = "" }: { className?: string }) {
 
   return (
     <div className={`lp-desktop-demo ${className}`} role="group" aria-label={t("ポモドーロタイマー付きのピンアナゴをデスクトップに表示した例。")}>
-      <img className="lp-desktop-shell" src="/lp/hero-macbook.png" alt="" draggable={false} />
+      <img className="lp-desktop-shell" fetchPriority={className ? "high" : undefined} src="/lp/hero-macbook.webp" alt="" draggable={false} />
       <div className="lp-desktop-screen" ref={screenRef}>
         <div className="lp-desktop-surface">
-          <img className="lp-desktop-wallpaper" src="/lp/lp6/wallpaper.png" alt="" />
-          <img className="lp-desktop-menubar" src="/lp/lp6/menubar.png" alt="" />
+          <img className="lp-desktop-wallpaper" src="/lp/lp6/wallpaper.webp" alt="" />
+          <img className="lp-desktop-menubar" src="/lp/lp6/menubar.webp" alt="" />
           <LandingPetDemo active={active} />
-          <img className="lp-desktop-dock" src="/lp/lp6/dock.png" alt="" />
+          <img className="lp-desktop-dock" src="/lp/lp6/dock.webp" alt="" />
         </div>
       </div>
       <span className="lp-desktop-label" aria-hidden />

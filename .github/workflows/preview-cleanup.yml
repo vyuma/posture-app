@@ -1,0 +1,39 @@
+name: Preview cleanup
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Closed pull request number whose preview should be deleted
+        type: string
+        required: true
+permissions:
+  contents: read
+  pull-requests: read
+# Shares the preview deployment's group so a running deployment cannot recreate the Worker.
+concurrency:
+  group: web-${{ github.event.pull_request.number || inputs.pull_request }}
+  cancel-in-progress: true
+jobs:
+  delete:
+    if: vars.PIIIN_CLOUDFLARE_CI_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    environment: cloudflare-preview
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+      - name: Require a closed pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .state)" = closed
+      - run: node scripts/delete-preview.mjs "$PR_NUMBER"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
