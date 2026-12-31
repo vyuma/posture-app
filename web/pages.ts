@@ -17,7 +17,7 @@ const shell = (path: string, title: string): WebPage => ({ path, title: `${title
 export const WEB_PAGES: WebPage[] = [
   {
     path: "/",
-    title: "姿勢改善アプリ PiiiN（ピーン）｜猫背に気づいて、手軽に習慣化",
+    title: "姿勢改善にワクワクを｜猫背改善アプリ PiiiN（ピーン）",
     description: "PiiiN（ピーン）は、猫背が気になるデスクワーカーのための無料の姿勢改善アプリ。カメラが姿勢の崩れに気づき、キャラクターがお知らせします。登録不要、ブラウザーで手軽に始められ、カード集めで姿勢を意識する習慣づくりを応援します。",
     prerender: true,
     documentClass: "lp-document",

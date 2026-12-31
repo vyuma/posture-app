@@ -72,7 +72,7 @@ export function webPages(): Plugin {
           `<meta property="og:image" content="${SITE_ORIGIN}/ogp.png" />`,
           `<meta property="og:image:width" content="1200" />`,
           `<meta property="og:image:height" content="630" />`,
-          `<meta property="og:image:alt" content="姿勢改善アプリ PiiiN（ピーン）" />`,
+          `<meta property="og:image:alt" content="姿勢改善にワクワクを PiiiN（ピーン）無料の姿勢改善アプリ" />`,
           `<meta name="twitter:card" content="summary_large_image" />`,
         );
         if (data) head.push(`<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`);
